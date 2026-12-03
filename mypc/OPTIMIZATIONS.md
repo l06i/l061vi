@@ -141,6 +141,10 @@ lower than that:
 
 ## 4. OS-level checklist (matters more than any env var)
 
+`mypc\setup.ps1` automates most of it: run it once (checks only), then again with
+`-Apply` as administrator to set the page file and add the crash-reporter firewall
+block.
+
 1. **Page file on, on an SSD.** The game commits ~32 GB: RAM + page file ≥ 40 GB.
    System managed, or a fixed 24 GB+ with 16–24 GB RAM. Too small = OOM closes.
 2. **~2 GB free on C:** (shader cache + saves). Cache location: `VICTORY_CACHE_DIR` / `VICTORY_DATA_DIR`.
@@ -201,3 +205,60 @@ loading and Prepare time; they cannot fix VRAM or RAM. **The single biggest upgr
 is RAM** (used DDR4 server memory for LGA2011-3 is cheap — 32 GB removes the OOM
 watchdog and page-file thrashing entirely), then a bigger-VRAM Polaris-class card or
 newer GPU for the mesh-shader path.
+
+## 8. The mypc toolbox
+
+| Tool | What it does |
+|---|---|
+| `setup.ps1 -GameDir <dir>` | one-time checks (game files, build, Agility SDK, .NET 8, RAM, page file, disk). `-Apply` (as admin) sets the page file to system managed (or `-PageFileGB <n>` fixed on C:) and adds an **outbound firewall block for `game_scarlett_master.exe`** — the crash reporter has been reported to upload a memory dump on every crash. `-UnblockNetwork` reverts |
+| `run_mypc.ps1 -Profile <json>` | merges knob overrides (keys = `VICTORY_*` names without the prefix) on top of the auto-picked settings. Ships with `profiles\rx570-4gb.json` (480p output for this repo's target machine) |
+| `run_mypc.ps1 -SkipPreset <preset>` | rewrites the render-pass skip file: `conservative` = the stock first-run set, `balanced` = + RT groups (`rt probes probegather hzb hzbcpu`) every 2nd frame, `aggressive` = RT groups off + visible-effect groups (`farshadow shadow ao dof fog fogvol refl cullprev water cloudbake ptfxhit bloodcut blooddecal`) every 4th frame. Presets are starting points, not tested sets — the menu's "Risky page" warning applies: cutting a pass that *makes* something while a pass that *shows* it still runs ghosts or blacks out. `-ResetSkips` restores the stock set |
+| `save_guard.ps1` | snapshots the save folder (`%LOCALAPPDATA%\victory\data` by default, `-From` to override) every `-Minutes` while you play, keeping the newest `-Keep` snapshots — cheap insurance against the GPU-hang freezes |
+
+## 9. The fps-wave live switches (47 `@keys`)
+
+This fork merged the v0.2.8 **fps-wave pack**: `switch.rs` knows 47 boolean switches
+that are ON/OFF at startup (env) and **toggle live** from `@<key>=0|1` lines in the
+skip file (`VICTORY_SKIP_FILE`), re-read when the menu rewrites it.
+
+- **ON by default** (the pack, guarded by `VICTORY_FPS_WAVE=0` / `@fps_wave=0`):
+  - CPU group (28): `page_map_aside, take_unlocked, port_guard, wide_wake, place_apart,
+    place_lane, refresh_batch, watch_words, guard_batch, heap_pass_lite, lazy_lists,
+    prelude_offline_batch, simd_copy_back, state_cache, submit_coalesce, reset_reuse,
+    keep_dedup, shadow_mru, emu_arena, desc_copy_batch, parallel_gather, lockfree_pools,
+    shadow_fast_locks, views_fast_key, pso_fast_wait, drop_noop_refresh, depth_twin_uav,
+    cbv_dedup`
+  - GPU group (5): `precise_barriers, indirect_batch8, placed_mirror, pool_tight, placed_title`
+  - Groups separately: `VICTORY_FPS_WAVE_CPU`, `VICTORY_FPS_WAVE_GPU`
+- **OFF by default** (experimental, ported per-task from other forks — what each one
+  measured is in `FPS_WAVE_LOG.md`): `mesh_packed, helper_priority, clamp_pool,
+  port_all_heaps, port_journal, ask_noreset, ask_spread, targets_fast, thin_lock_batch,
+  table_fast_hash, mesh_multi_ei, frame_view_cache, table_content_dedup, exact_fence_wait`
+- Also live: `@late_wait_lists=<N>` (default 256) and the quality knobs
+  `@ambient=`, `@texmax=`, `@audio=`, `@fg=`.
+
+Since the pack is already ON, **A/B the pack itself first** (`VICTORY_FPS_WAVE=0` once,
+same route): if your machine is *slower* without it, individual switches are the next
+dial. Try the OFF-by-default ones one at a time with `@<key>=1` appended to skip.txt
+while the game runs.
+
+## 10. Roadmap: things Old Wolf doesn't have (proposed, not built)
+
+Ordered by value for a weak card, with feasibility from reading the code:
+
+1. **Telemetry + auto A/B reports** — `VICTORY_FPS_LOG=<file>`: the panel already computes
+   `frame_ms`, `submit_ms`, `low1_fps`, `max_ms` (`host/panel.rs`); emit one JSON line per
+   second and add a `mypc/summarize.ps1` that prints median/p95 per run and diffs two runs.
+   Automates the manual `FPS_WAVE_LOG.md` workflow. *Small Rust change; the safest first build.*
+2. **Dynamic resolution** — `VICTORY_TARGET_MS=<ms>`: the biggest fps lever on a weak GPU.
+   The title's own upscaler scale lives at upscaler-object `+0x90` (the `OWN_SCALE` patch
+   writes it as a code immediate, `resolution.rs`); a runtime writer that updates it during
+   play and nudges the render-size recompute would let the game hold a frame-time target by
+   scaling 480p↔720p automatically. *Medium-hard; needs iteration on real hardware.*
+3. **`victory bench`** — capture a fixed scene with `VICTORY_RECORD`, then replay it with
+   the existing `victory replay --timing lists --compare` plus panel sampling; print a
+   per-knob comparison table. *Wraps existing infrastructure; medium.*
+4. **VRAM governor** — auto-lower `@texmax` (largest texture size, already live-switchable)
+   while L0 overflow pressure persists, using `residency.rs`'s pressure signals. *Small–medium.*
+5. **Freeze detection** — `save_guard.ps1` snapshots on a timer; a deeper version watches
+   `run.log` for stalled frames and snapshots the moment the game hard-freezes. *Small.*

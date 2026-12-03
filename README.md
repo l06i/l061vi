@@ -162,8 +162,11 @@ matching `VICTORY_*` settings and starts the game; `mypc/OPTIMIZATIONS.md` docum
 knob and how to A/B changes.
 
 ```powershell
+.\mypc\setup.ps1 -GameDir D:\path\to\game              # one-time checks (+ -Apply as admin: page file, crash-reporter firewall block)
 .\mypc\run_mypc.ps1 -GameDir D:\path\to\game -DryRun   # show detection + plan
 .\mypc\run_mypc.ps1 -GameDir D:\path\to\game           # run it
+.\mypc\run_mypc.ps1 -GameDir D:\path\to\game -Profile mypc\profiles\rx570-4gb.json -SkipPreset balanced
+.\mypc\save_guard.ps1                                  # snapshot saves while you play (the port can freeze)
 ```
 
 ## License

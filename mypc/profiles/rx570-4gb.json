@@ -1,0 +1,5 @@
+{
+  "notes": "RX 570 4 GB + Xeon E5-2680 v4 (14c/28t) + 12 GB RAM. Run: .\\mypc\\run_mypc.ps1 -GameDir D:\\path\\to\\game -Profile mypc\\profiles\\rx570-4gb.json -SkipPreset balanced",
+  "_readme": "Keys are VICTORY knob names WITHOUT the prefix; values override the auto-picked settings (see mypc/OPTIMIZATIONS.md). 'notes' and '_...' keys are ignored. The auto profile already gives this machine: tier low (720p default), L0 overflow cap 2048 MB, RESIDENCY_LIMITED=1, VICTORY_CPU_PROFILE=1 (28 threads), watchdog MaxGB=27 / MinFreeGB=0.75.",
+  "OUTPUT": "854x480"
+}

@@ -10,6 +10,12 @@
 #   .\mypc\run_mypc.ps1 -GameDir D:\path\to\game -Output 1280x720 -RenderScale 0.5
 #   .\mypc\run_mypc.ps1 -GameDir D:\path\to\game -Output 854x480       (true 480p window, experimental)
 #   .\mypc\run_mypc.ps1 -GameDir D:\path\to\game -UnlockTitleThreads   (off the console's 8-core mask)
+#   .\mypc\run_mypc.ps1 -GameDir D:\path\to\game -Profile mypc\profiles\rx570-4gb.json -SkipPreset balanced
+#
+# -Profile <json> merges knob overrides (keys are VICTORY knob names without the
+# prefix) on top of the auto-picked settings; -SkipPreset conservative|balanced|
+# aggressive rewrites the render-pass skip file from the rx580\skip lists
+# (-ResetSkips restores the stock first-run set). See mypc\OPTIMIZATIONS.md.
 #
 # Many-thread CPUs (12+ logical) get VICTORY_CPU_PROFILE=1: the runtime's own
 # thread-count scaling (thin/land/map/wide/under/view/dstorage workers). Pass
@@ -38,6 +44,9 @@ param(
     [switch]$UnlockTitleThreads,   # VICTORY_TITLE_AFFINITY=0: let the title's threads off the console's
                                    # 8-core affinity mask and float over every logical core (A/B it)
     [switch]$NoCpuProfile,         # never use the runtime's own VICTORY_CPU_PROFILE=1 thread scaling
+    [string]$Profile = '',         # JSON file with knob overrides (keys = VICTORY knob names, no prefix)
+    [ValidateSet('', 'conservative', 'balanced', 'aggressive')][string]$SkipPreset = '',
+    [switch]$ResetSkips,           # restore the stock first-run skip set
     [switch]$DryRun
 )
 
@@ -181,6 +190,22 @@ if ($limitedResidency) { $settings.RESIDENCY_LIMITED = '1' }
 if ($hybrid -and -not $NoHybridPinning) { $settings.PLACE_APART = '1' }  # victory-list helpers to E-cores; A/B it
 if ($RenderScale) { $settings.RENDER_SCALE = $RenderScale }
 
+# Profile overrides on top of everything auto-picked (keys are knob names, no prefix).
+$profileKeys = @()
+if ($Profile) {
+    if (-not (Test-Path $Profile)) { throw "no profile file: $Profile" }
+    $prof = Get-Content $Profile -Raw | ConvertFrom-Json
+    if ($prof.notes) { Say ("  profile notes: {0}" -f $prof.notes) }
+    foreach ($p in $prof.PSObject.Properties) {
+        $k = $p.Name
+        if ($k -eq 'notes' -or $k.StartsWith('_')) { continue }
+        if ($k -notmatch '^[A-Za-z0-9_]+$') { Warn "profile key '$k' skipped (expected knob names like OUTPUT, L0_MAX_MB)"; continue }
+        $settings[$k.ToUpperInvariant()] = [string]$p.Value
+        $profileKeys += $k.ToUpperInvariant()
+    }
+    Say ("  profile overrides: {0}" -f ($profileKeys -join ', '))
+}
+
 foreach ($k in $settings.Keys) { Set-Item "Env:VICTORY_$k" $settings[$k] }
 if (-not $Sound) { $env:VICTORY_AUDIO = 'off' }
 if ($Fg -ge 2) { $env:VICTORY_IGPU_FG = "$Fg" }
@@ -289,13 +314,49 @@ $env:VICTORY_PATCH = $patch -join ','
 # --------------------------------------------------------------- skip file ---
 
 # What the menu switches while the game runs (rx580/skip/skip_*.txt): passes left out, or run
-# every 2nd or 4th frame. Same first-run set as stock; the menu keeps your own choices in
-# %LOCALAPPDATA%\victory-rx580.
+# every 2nd or 4th frame (the runtime's parser: "%N" lines set the period for the hex hashes that
+# follow, N=2..15; "%0" - off; "#..." - comments). Stock first-run set below; the menu keeps your
+# own choices in %LOCALAPPDATA%\victory-rx580. -SkipPreset overwrites that file (the menu will
+# take it back over on its next change); -ResetSkips restores the stock set.
 $state = Join-Path $env:LOCALAPPDATA 'victory-rx580'
 New-Item -ItemType Directory -Force $state | Out-Null
 $skipFile = Join-Path $state 'skip.txt'
-if (-not (Test-Path (Join-Path $state 'modmenu.json'))) {
-    $first = foreach ($k in 'bvhskin', 'sptrace', 'sprays', 'spfilter', 'spinject', 'killfx') { '%0'; Get-Content (Join-Path "$PSScriptRoot\..\rx580\skip" "skip_$k.txt") }
+$skipDir = Join-Path "$PSScriptRoot\..\rx580\skip"
+$first = foreach ($k in 'bvhskin', 'sptrace', 'sprays', 'spfilter', 'spinject', 'killfx') { '%0'; Get-Content (Join-Path $skipDir "skip_$k.txt") }
+if ($SkipPreset) {
+    # Presets are starting points, not tested sets: %0 leaves a pass out entirely (can ghost or
+    # black out where a pass that shows something still runs - the menu's "Risky page" warning),
+    # %2/%4 thin it out. Explore live with the menu first where you can.
+    $extra = switch ($SkipPreset) {
+        'conservative' { $null }  # the stock first-run set already is the conservative one
+        'balanced' {
+            # Ray-tracing infrastructure the card cannot show anyway (NOTES: "shows nothing on a
+            # card without it"), thinned to every 2nd frame instead of cut.
+            @{ rt = '%2'; probes = '%2'; probegather = '%2'; hzb = '%2'; hzbcpu = '%2' }
+        }
+        'aggressive' {
+            # RT infrastructure fully off; the visible-effect groups every 4th frame.
+            @{ rt = '%0'; probes = '%0'; probegather = '%0'; hzb = '%0'; hzbcpu = '%0';
+               farshadow = '%4'; shadow = '%4'; ao = '%4'; dof = '%4'; fog = '%4'; fogvol = '%4';
+               refl = '%4'; cullprev = '%4'; water = '%4'; cloudbake = '%4'; ptfxhit = '%4';
+               bloodcut = '%4'; blooddecal = '%4' }
+        }
+    }
+    $lines = @($first)
+    if ($extra) {
+        foreach ($k in $extra.Keys) {
+            $f = Join-Path $skipDir "skip_$k.txt"
+            if (-not (Test-Path $f)) { Warn "no skip list for '$k', skipped"; continue }
+            $lines += $extra[$k]
+            $lines += @(Get-Content $f)
+        }
+    }
+    Set-Content $skipFile $lines
+    Say "  skip preset '$SkipPreset' written to $skipFile"
+} elseif ($ResetSkips) {
+    Set-Content $skipFile $first
+    Say "  skip file reset to the stock first-run set"
+} elseif (-not (Test-Path (Join-Path $state 'modmenu.json'))) {
     Set-Content $skipFile $first
 }
 $env:VICTORY_SKIP_FILE = $skipFile
