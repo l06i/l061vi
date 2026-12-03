@@ -1,0 +1,104 @@
+name: Build Windows package
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["arena/**"]
+    tags: ["mypc-v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # rust-toolchain.toml pins the toolchain (1.98.1); the runner's rustup
+      # installs it automatically on the first cargo invocation.
+      - name: Show toolchain
+        run: rustup show
+
+      - name: Build victory.exe (release)
+        run: cargo build --release --locked -p victory
+
+      - name: Set up .NET 8 SDK (mod menu)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build the mod menu
+        run: dotnet build rx580\modmenu -c Release
+
+      - name: Package
+        shell: pwsh
+        run: |
+          if ("${{ github.ref }}" -like "refs/tags/*") {
+            $ver = "${{ github.ref_name }}"
+          } else {
+            $ver = "mypc-dev-" + "${{ github.sha }}".Substring(0, 7)
+          }
+          $name = "OldWolf-$ver-win-x64"
+          $stage = Join-Path "stage" $name
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          # The repo minus .git/target/stage, so the mypc scripts run from the
+          # unzipped folder unchanged.
+          Get-ChildItem -Force | Where-Object { $_.Name -notin ".git", "target", "stage" } |
+            Copy-Item -Destination $stage -Recurse -Force
+          New-Item -ItemType Directory -Force (Join-Path $stage "target\release") | Out-Null
+          Copy-Item "target\release\victory.exe" (Join-Path $stage "target\release\")
+          @'
+          Old Wolf mypc build - Windows x64, built by GitHub Actions.
+
+          This is the fork with the mypc tools (see mypc\OPTIMIZATIONS.md):
+          adaptive launcher (mypc\run_mypc.ps1), 480p output mode (854x480),
+          fps telemetry (-FpsLog + summarize.ps1), NPC rendering toggle
+          (-Npcs off), skip presets (-SkipPreset), profiles, setup.ps1
+          (page file + crash-reporter firewall block), save_guard.ps1.
+
+          Setup after unzipping (e.g. to C:\Games\OldWolfMypc):
+            1. .NET 8 Desktop Runtime for the mod menu (modmenu.exe is included).
+            2. D3D12Core.dll (Agility SDK, Microsoft) in a "D3D12" folder next
+               to target\release\victory.exe - mypc\setup.ps1 checks it.
+            3. Your own copy of the Xbox Series game files (never included).
+            4. Do NOT run as administrator.
+               .\mypc\setup.ps1 -GameDir D:\path\to\game          (checks)
+               .\mypc\run_mypc.ps1 -GameDir D:\path\to\game       (play)
+          '@ | Set-Content (Join-Path $stage "INSTALL.txt")
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath "$name.zip"
+          "ZIP=$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OldWolf-mypc-win-x64
+          path: "*.zip"
+
+      - name: Create release (tag pushes only)
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = @"
+          Automated Windows x64 build of commit ${{ github.sha }}.
+
+          **What this adds over vanilla Old Wolf** (all documented in mypc/OPTIMIZATIONS.md):
+          - ``mypc/run_mypc.ps1``: detects GPU/VRAM, CPU (cores, hybrid), RAM and page file and
+            picks the matching VICTORY_* settings; -DryRun shows the plan; -UnlockTitleThreads;
+            VICTORY_CPU_PROFILE=1 thread scaling on many-core CPUs
+          - **854x480 output** (true 480p window; experimental - not in the title's mode list)
+          - **FPS telemetry**: -FpsLog writes JSONL (~4 lines/s), summarize.ps1 prints
+            median/p95 and A/B-diffs two runs
+          - **NPC toggle**: -Npcs off skips pedestrian rendering (hashes captured per-run,
+            see mypc/skip/skip_npcs.txt)
+          - **Skip presets**: -SkipPreset conservative/balanced/aggressive; -ResetSkips
+          - **Profiles**: -Profile JSON (ships with profiles/rx570-4gb.json)
+          - **setup.ps1**: checks + page file + outbound firewall block for the crash reporter
+          - **save_guard.ps1**: periodic save snapshots (the port can hard-freeze)
+
+          No game files are included. Requires your own copy of the Xbox Series game.
+          See INSTALL.txt inside the zip.
+          "@
+          gh release create "${{ github.ref_name }}" $env:ZIP --title "Old Wolf mypc ${{ github.ref_name }} (Windows x64)" --notes $notes
