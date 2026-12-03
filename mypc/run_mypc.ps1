@@ -8,6 +8,11 @@
 #   .\mypc\run_mypc.ps1 -GameDir D:\path\to\game
 #   .\mypc\run_mypc.ps1 -GameDir D:\path\to\game -DryRun    (show detection + plan)
 #   .\mypc\run_mypc.ps1 -GameDir D:\path\to\game -Output 1280x720 -RenderScale 0.5
+#   .\mypc\run_mypc.ps1 -GameDir D:\path\to\game -UnlockTitleThreads   (off the console's 8-core mask)
+#
+# Many-thread CPUs (12+ logical) get VICTORY_CPU_PROFILE=1: the runtime's own
+# thread-count scaling (thin/land/map/wide/under/view/dstorage workers). Pass
+# -NoCpuProfile to hand-pin THIN_THREADS etc. instead.
 #
 # The quality byte patches and the skip lists are the ones tested by
 # rx580\run_rx580.ps1 (they are tied to game build 1.0.2.x - when you update
@@ -27,8 +32,11 @@ param(
     [int]$Fg = 0,                  # 2 or 3: frame generation on a second GPU (iGPU)
     [switch]$NoMenu,               # do not start the mod menu (Numpad 0 shows it)
     [double]$MaxGB = -1,           # -1 = auto from RAM; game is closed above this private memory
-    [double]$MinFreeGB = 1.5,      # watchdog also closes the game below this free RAM
+    [double]$MinFreeGB = -1,       # -1 = auto: 0.75 below 16 GB RAM, else 1.5; watchdog closes under this free RAM
     [switch]$NoHybridPinning,      # never set VICTORY_PLACE_APART (hybrid CPUs)
+    [switch]$UnlockTitleThreads,   # VICTORY_TITLE_AFFINITY=0: let the title's threads off the console's
+                                   # 8-core affinity mask and float over every logical core (A/B it)
+    [switch]$NoCpuProfile,         # never use the runtime's own VICTORY_CPU_PROFILE=1 thread scaling
     [switch]$DryRun
 )
 
@@ -123,12 +131,19 @@ $l0MaxMB = [math]::Min(6144, [math]::Max(1024, [math]::Round($vramGB * 512)))
 if ($MaxGB -lt 0) {
     $MaxGB = if ($ramGB -le 32) { 27 } elseif ($ramGB -le 48) { 34 } else { 40 }
 }
+if ($MinFreeGB -lt 0) {
+    # Below 16 GB RAM the free-RAM floor must be low or the watchdog kills the game
+    # the moment Windows fills physical memory (the page file keeps it alive, slowly).
+    $MinFreeGB = if ($ramGB -lt 16) { 0.75 } else { 1.5 }
+}
 $limitedResidency = ($ramGB -le 32)
 
-$thinThreads = [math]::Min(8, [math]::Max(2, $logical - 2))
-$landThreads = if ($logical -ge 12) { 3 } else { 2 }
-# MAP_THREADS unset = adaptive ("by how much there is to map"); pinned to 1 only on small CPUs.
-$mapThreads = if ($logical -ge 8) { '' } else { '1' }
+# On a many-thread CPU the runtime's own scaled profile beats hand-picked counts:
+# VICTORY_CPU_PROFILE=1 derives thin/land/map/wide/under/view/dstorage worker counts
+# from the thread count (crates/victory-gpu/src/cores.rs; 17+ threads: thin 8, land 4,
+# map 8, wide 6, under 6, view 6/4, dstorage 8). Explicit VICTORY_*_THREADS env vars
+# would override its fields, so on the profile path we set none of them.
+$useCpuProfile = ($logical -ge 12) -and -not $NoCpuProfile
 
 $settings = @{
     OUTPUT = $Output; UPSCALER = $(if ($FidelityFxDir) { '7' } else { '6' }); PANEL = '1'; AMBIENT = '1'; AMBIENT_FLOOR = '0.15'; SKIP_CLEAR = '1'; SKIP_MOVIES = '1'; PROCESS_PRIORITY = 'normal'
@@ -142,10 +157,19 @@ $settings = @{
     INDIRECT_WINDOW = '1'; RELAY_COPY = '1'; PLACED_ORDER = '1'; INDIRECT_BATCH = '2'; MESH_BATCH = '8'; MESH_SLOT_MB = '32'; JOIN_PARTS = '16'
     CARD_AWAKE = '0'
     # CPU
-    TITLE_HIGHEST = '-1'; THIN = '1'; THIN_THREADS = "$thinThreads"; LAND_THREADS = "$landThreads"; PIPELINE_BOOK = '1'
+    TITLE_HIGHEST = '-1'; THIN = '1'; PIPELINE_BOOK = '1'
+}
+if ($useCpuProfile) {
+    $settings.CPU_PROFILE = '1'   # the profile owns THIN/LAND/MAP/WIDE/UNDER/VIEW/DSTORAGE threads
+} else {
+    $thinThreads = [math]::Min(8, [math]::Max(2, $logical - 2))
+    $landThreads = if ($logical -ge 12) { 3 } else { 2 }
+    $settings.THIN_THREADS = "$thinThreads"
+    $settings.LAND_THREADS = "$landThreads"
+    # MAP_THREADS unset = adaptive ("by how much there is to map"); pinned to 1 only on small CPUs.
+    if ($logical -lt 8) { $settings.MAP_THREADS = '1' }
 }
 if ($limitedResidency) { $settings.RESIDENCY_LIMITED = '1' }
-if ($mapThreads) { $settings.MAP_THREADS = $mapThreads }
 if ($hybrid -and -not $NoHybridPinning) { $settings.PLACE_APART = '1' }  # victory-list helpers to E-cores; A/B it
 if ($RenderScale) { $settings.RENDER_SCALE = $RenderScale }
 
@@ -153,11 +177,13 @@ foreach ($k in $settings.Keys) { Set-Item "Env:VICTORY_$k" $settings[$k] }
 if (-not $Sound) { $env:VICTORY_AUDIO = 'off' }
 if ($Fg -ge 2) { $env:VICTORY_IGPU_FG = "$Fg" }
 if ($FidelityFxDir) { $env:VICTORY_FIDELITYFX_DIR = $FidelityFxDir }
+if ($UnlockTitleThreads) { $env:VICTORY_TITLE_AFFINITY = '0' }
 
 Say "== plan =="
 Say ("  output {0}, render scale {1}, upscaler {2}" -f $Output, $(if ($RenderScale) { $RenderScale } else { 'title 2/3' }), $settings.UPSCALER)
 Say ("  texture pool on, L0 overflow cap {0} MB, residency{1}" -f $l0MaxMB, $(if ($limitedResidency) { ' (limited: RAM <= 32 GB)' } else { '' }))
-Say ("  THIN_THREADS={0} LAND_THREADS={1} MAP_THREADS={2} TITLE_HIGHEST=-1{3}" -f $thinThreads, $landThreads, $(if ($mapThreads) { $mapThreads } else { 'adaptive' }), $(if ($settings.ContainsKey('PLACE_APART')) { ', PLACE_APART=1 (hybrid)' } else { '' }))
+Say ("  CPU threads: {0}" -f $(if ($useCpuProfile) { 'VICTORY_CPU_PROFILE=1 (runtime scales thin/land/map/wide/under/view/dstorage to your core count)' } else { "THIN_THREADS=$($settings.THIN_THREADS) LAND_THREADS=$($settings.LAND_THREADS) MAP_THREADS=$(if ($settings.ContainsKey('MAP_THREADS')) { $settings.MAP_THREADS } else { 'adaptive' })" ))
+Say ("  TITLE_HIGHEST=-1 (anti priority-inversion){0}{1}" -f $(if ($settings.ContainsKey('PLACE_APART')) { ', PLACE_APART=1 (hybrid)' } else { '' }), $(if ($UnlockTitleThreads) { ', TITLE_AFFINITY=0 (title threads UNPINNED - A/B it)' } else { '' }))
 Say ("  audio off, sun shadows off, quality cuts on (switches: -Sound -SunShadow -KeepQuality)")
 Say ("  memory watchdog: close game above {0} GB private, below {1} GB free RAM" -f $MaxGB, $MinFreeGB)
 
@@ -175,8 +201,12 @@ if (-not $NoMenu -and -not (Test-Path "${env:ProgramFiles}\dotnet\shared\Microso
     $problems += '.NET 8 Desktop Runtime missing (needed for the mod menu; skip with -NoMenu)'
 }
 if ($ramGB -lt 32) { $problems += ("only {0} GB RAM: the game commits about 32 GB, expect OOM closes" -f $ramGB) }
-if (-not $pageFileAuto -and $pageFileGB -lt 20) {
-    $problems += ("page file is {0} GB: set it to System managed or a fixed 24 GB+ on an SSD" -f $pageFileGB)
+if ($ramGB -lt 16) {
+    $problems += ("{0} GB RAM is below the 16 GB floor: a fixed page file of 32-48 GB on an SSD is mandatory (System managed also works); adding RAM is the real fix" -f $ramGB)
+}
+$pfMinGB = if ($ramGB -lt 16) { 24 } else { 20 }
+if (-not $pageFileAuto -and $pageFileGB -lt $pfMinGB) {
+    $problems += ("page file is {0} GB: set it to System managed or a fixed {1} GB+ on an SSD" -f $pageFileGB, $pfMinGB)
 }
 if ($gpuIsIGpu) { $problems += 'no dedicated GPU detected: this port is experimental even on an RX 580, iGPUs are untested' }
 

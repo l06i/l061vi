@@ -42,7 +42,7 @@ Other rules:
 | RAM 33–48 GB | watchdog `MaxGB=34` |
 | RAM > 48 GB | watchdog `MaxGB=40` |
 | logical cores ≤ 8 | `THIN_THREADS=logical-2` (min 2), `LAND_THREADS=2`, `MAP_THREADS=1` |
-| logical cores ≥ 12 | `THIN_THREADS` up to 8, `LAND_THREADS=3`, `MAP_THREADS` left adaptive |
+| logical cores ≥ 12 | `VICTORY_CPU_PROFILE=1` — the runtime scales thin/land/map/wide/under/view/dstorage worker counts to your thread count by itself (`-NoCpuProfile` opts out) |
 | Intel 12th gen+ / Core Ultra (hybrid) | `PLACE_APART=1` (victory-list helpers to E-cores); `-NoHybridPinning` to disable |
 | always | `TITLE_HIGHEST=-1` (fixes the priority-inversion stalls), `THIN=1`, `PIPELINE_BOOK=1`, `RELAY=1`, `CARD_STEPS=2`, `FILL_TITLE=1`, `MESH_SLOT_MB=32`, audio off, sun shadows off, quality cuts on |
 
@@ -93,6 +93,20 @@ past it, groups are dropped and models vanish).
 | `VICTORY_TITLE_HIGHEST=-1` | stops the title's "highest"-priority job threads from starving the submitting threads (stalls 22/32 → 0/300 measured) |
 | `VICTORY_PIPELINE_BOOK=1` | pipeline bookkeeping thread |
 | `VICTORY_PLACE_APART=1`, `VICTORY_PLACE_LANE=1`, `VICTORY_TITLE_AFFINITY=0` | hybrid-CPU pinning: helpers to E-cores, lane to P-cores, lifts the Xbox 6-core affinity mask. Note: moving *all* helpers to E-cores measured **+5 ms** (regression) — `PLACE_APART` is the gentler ported variant |
+| `VICTORY_TITLE_AFFINITY=0` | makes the HLE `SetThreadGroupAffinity` a no-op: the **title's threads are released from the console's 8-core affinity mask** and float over all logical cores (`-UnlockTitleThreads`). For many-core PCs; A/B it |
+| `VICTORY_CPU_PROFILE=1` | derives worker thread counts from `available_parallelism()` (table below, `cores.rs`). Any explicit `VICTORY_*_THREADS` / `VICTORY_DSTORAGE_WORKERS` still overrides its field |
+| `VICTORY_WIDE_THREADS`, `VICTORY_UNDER_THREADS`, `VICTORY_DSTORAGE_WORKERS`, `VICTORY_ASIDE_THREADS` | wide-refresh, under-landing, DirectStorage-emulation and background aside-job worker counts (all default adaptive/low) |
+
+### CPU-count profile table (`VICTORY_CPU_PROFILE=1`)
+
+| Logical CPUs | thin | land | map | wide | under | view_rec | view_make | dstorage |
+|---|---|---|---|---|---|---|---|---|
+| ≤ 4 | 2 | 1 | 2 | 1 | 2 | 2 | 2 | 2 |
+| 5–6 | 4 | 2 | 4 | 2 | 3 | 3 | 2 | 3 |
+| 7–8 | 4 | 2 | 4 | 2 | 4 | 4 | 3 | 4 |
+| 9–12 | 6 | 3 | 6 | 3 | 4 | 4 | 3 | 6 |
+| 13–16 | 8 | 3 | 8 | 4 | 6 | 6 | 4 | 8 |
+| 17+ | 8 | 4 | 8 | 6 | 6 | 6 | 4 | 8 |
 
 ### Quality / effects (patches + skip lists + `ambient.rs`)
 | Env / file | Meaning |
@@ -150,3 +164,24 @@ same-list staged constant snapshots, all helpers on E-cores, `VICTORY_SEND_BAR=1
   at low fps.
 - If the game closes instantly, check the watchdog numbers (`-MaxGB`, `-MinFreeGB`)
   and the page file before blaming the runtime.
+
+## 7. Example profile: RX 570 4 GB + Xeon E5-2680 v4 (14c/28t) + 12 GB RAM
+
+What the auto profile picks for this machine (`-DryRun` shows it):
+
+| Area | Chosen | Why |
+|---|---|---|
+| Tier | `low` (VRAM < 6 GB) | output **1280x720**, L0 overflow cap **2048 MB** (~½ VRAM into shared memory) |
+| GPU path | compute mesh emulation | Polaris has no mesh shaders; the runtime detects this itself. `MESH_SLOT_MB=32` stays (vanish fix) |
+| CPU threads | `VICTORY_CPU_PROFILE=1` (28 threads → 17+ row: thin 8, land 4, map 8, wide 6, under 6, dstorage 8) | helps **shader translation ("Prepare"), world streaming and load hitches** — the parts that actually scale with cores |
+| Title threads | still on the console mask by default | test `-UnlockTitleThreads` (`VICTORY_TITLE_AFFINITY=0`): the title's pool is sized for the console's 8 cores, and Broadwell per-core speed is roughly half the reference i5-9600K's, so expect a **small** win at best — A/B it, same route twice |
+| RAM | 12 GB is **below the 16 GB floor** | fixed page file **32–48 GB on an SSD** (System managed also works); watchdog `MaxGB=27`, `MinFreeGB=0.75` auto so it doesn't kill the game the moment RAM fills |
+| Effects | stock skip set at 0% (`bvhskin sptrace sprays spfilter spinject killfx`), ambient substitute on, audio off, sun shadows off | 4 GB VRAM overflows constantly; every skipped pass helps more here than on the 8 GB reference |
+
+Honest expectations: the reference RX 580 **8 GB** machine ran 10–18 fps at 1080p
+2/3 scale; a 4 GB RX 570 has half the VRAM (more overflow stutter) and the Xeon has
+lower clocks — plan on single-digit to low-teens fps at 720p. The 28 threads shorten
+loading and Prepare time; they cannot fix VRAM or RAM. **The single biggest upgrade
+is RAM** (used DDR4 server memory for LGA2011-3 is cheap — 32 GB removes the OOM
+watchdog and page-file thrashing entirely), then a bigger-VRAM Polaris-class card or
+newer GPU for the mesh-shader path.
