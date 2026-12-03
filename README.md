@@ -175,6 +175,16 @@ knob and how to A/B changes.
 while the HUD is visible; `-Npcs off` skips pedestrian rendering via hashes you capture
 with `VICTORY_DRAW_MAP` (instructions in `mypc/skip/skip_npcs.txt`).
 
+### Why is `OldWolf.exe` not in the releases of this fork?
+
+The GUI launcher (`OldWolf.exe`) is closed-source on our side: upstream only ships it
+prebuilt in their release zip, and the repository contains the runtime and the mod menu
+source, not the launcher source. `mypc/run_mypc.ps1` is the open equivalent: it does what
+the launcher does (detect the PC, set the `VICTORY_*` switches, start the game) plus the
+extras above. If you want the graphical launcher next to this build, download
+`OldWolf-rx580-simo.zip` from upstream as well and keep the two in separate folders;
+they can both point at the same game copy.
+
 ## License
 
 **GPL-3.0-or-later**, see [LICENSE](LICENSE). The source of every released `victory.exe` is in this repository (each release names its commit).
