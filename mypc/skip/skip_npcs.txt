@@ -1,0 +1,36 @@
+# NPC / pedestrian shader hashes - applied as "%0" (fully skipped) by
+# mypc\run_mypc.ps1 -Npcs off. Lines that are exactly 16 hex characters count;
+# everything else (including "#" comments) is ignored by the launcher, and the
+# runtime's skip-file parser ignores "#" lines too.
+#
+# Why the file is empty: these hashes identify the title's compiled shaders and
+# can only be captured from YOUR run - they cannot be invented or shipped.
+#
+# How to capture them (VICTORY_DRAW_MAP, one frame):
+#   1. Start the game with the draw map armed, e.g. from run_mypc.ps1:
+#         $env:VICTORY_DRAW_MAP = "$env:LOCALAPPDATA\victory-rx580\drawmap.txt"
+#      (or set it before calling .\rx580\run_rx580.ps1 / victory.exe yourself)
+#   2. Stand in a busy street with pedestrians around you, then press F9 in the
+#      game (or create the file drawmap.txt.trigger next to the draw map path).
+#      One complete frame is written to drawmap.txt and the profiler stops.
+#   3. Open drawmap.txt: groups are sorted by call count; each row ends with
+#      the pso/pix hash columns (16 hex chars). Pedestrian bodies, heads, hair
+#      and clothes are mesh groups whose call counts jump when a crowd is on
+#      screen. To tell them apart from scenery, capture a second frame at the
+#      same spot with no peds around (an alley at night, or after a quick
+#      restart in a quiet corner) and diff the two files - the groups that
+#      vanished with the crowd are the ped ones.
+#   4. Paste the 16-char hashes here, one per line. Then:
+#         .\mypc\run_mypc.ps1 -GameDir ... -Npcs off
+#
+# What this does and does not do:
+#   - It HIDES pedestrians: their draws are skipped. The peds still exist and
+#     are simulated (traffic logic, audio, physics keep running), so this is a
+#     rendering toggle, not "no NPCs".
+#   - Their shadows and reflections can remain or ghost, because the passes
+#     that show them still run (the mod menu's "Risky page" caveat).
+#   - True NPC removal (no spawning / freezing peds in memory) would need
+#     game-side patches or a runtime entity hook - see the roadmap in
+#     mypc\OPTIMIZATIONS.md. The runtime already knows where ped entities live
+#     (victory-hle mousehook.rs reads them for aiming), so this is the logical
+#     next step for someone with the game and time to test.

@@ -47,6 +47,11 @@ param(
     [string]$Profile = '',         # JSON file with knob overrides (keys = VICTORY knob names, no prefix)
     [ValidateSet('', 'conservative', 'balanced', 'aggressive')][string]$SkipPreset = '',
     [switch]$ResetSkips,           # restore the stock first-run skip set
+    [switch]$FpsLog,               # VICTORY_FPS_LOG: JSONL telemetry (~4 lines/s, needs the HUD
+                                   # visible; F3 toggles it) for .\mypc\summarize.ps1
+    [ValidateSet('', 'on', 'off')][string]$Npcs = '',
+                                   # off: hide pedestrian rendering via mypc\skip\skip_npcs.txt
+                                   # (they keep being simulated; see that file for how to fill it)
     [switch]$DryRun
 )
 
@@ -323,6 +328,7 @@ New-Item -ItemType Directory -Force $state | Out-Null
 $skipFile = Join-Path $state 'skip.txt'
 $skipDir = Join-Path "$PSScriptRoot\..\rx580\skip"
 $first = foreach ($k in 'bvhskin', 'sptrace', 'sprays', 'spfilter', 'spinject', 'killfx') { '%0'; Get-Content (Join-Path $skipDir "skip_$k.txt") }
+$lines = $null
 if ($SkipPreset) {
     # Presets are starting points, not tested sets: %0 leaves a pass out entirely (can ghost or
     # black out where a pass that shows something still runs - the menu's "Risky page" warning),
@@ -351,15 +357,42 @@ if ($SkipPreset) {
             $lines += @(Get-Content $f)
         }
     }
+} elseif ($ResetSkips -or -not (Test-Path (Join-Path $state 'modmenu.json'))) {
+    $lines = @($first)
+}
+if ($Npcs -eq 'off') {
+    # Hide pedestrian *rendering*: the shader hashes in mypc\skip\skip_npcs.txt, skipped
+    # entirely (%0). Peds keep being simulated - traffic, audio and physics stay - and
+    # their shadows/reflections can remain (the menu's "Risky page" caveat). The hashes
+    # cannot ship with the repo: capture them from your own run (instructions in that file).
+    $npcFile = Join-Path "$PSScriptRoot\skip" 'skip_npcs.txt'
+    $npcHashes = @()
+    if (Test-Path $npcFile) {
+        $npcHashes = @(Get-Content $npcFile | Where-Object { $_ -match '^[0-9a-fA-F]{16}\s*$' } | ForEach-Object { $_.Trim() })
+    }
+    if ($npcHashes.Count -eq 0) {
+        Warn '-Npcs off but mypc\skip\skip_npcs.txt holds no hashes yet (capture instructions in that file); NPCs stay ON'
+    } else {
+        if (-not $lines) { $lines = @($first) }
+        $lines += '# npcs (run_mypc.ps1 -Npcs off)'
+        $lines += '%0'
+        $lines += $npcHashes
+        Say "  NPCs off: $($npcHashes.Count) shader hashes added to the skip file"
+    }
+}
+if ($lines) {
     Set-Content $skipFile $lines
-    Say "  skip preset '$SkipPreset' written to $skipFile"
-} elseif ($ResetSkips) {
-    Set-Content $skipFile $first
-    Say "  skip file reset to the stock first-run set"
-} elseif (-not (Test-Path (Join-Path $state 'modmenu.json'))) {
-    Set-Content $skipFile $first
+    if ($SkipPreset) { Say "  skip preset '$SkipPreset' written to $skipFile" }
+    elseif ($ResetSkips) { Say '  skip file reset to the stock first-run set' }
 }
 $env:VICTORY_SKIP_FILE = $skipFile
+
+if ($FpsLog) {
+    $fpsLog = Join-Path $state ('fps-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.jsonl')
+    $env:VICTORY_FPS_LOG = $fpsLog
+    Say "  fps log: $fpsLog (~4 lines/s while the HUD is visible; F3 hides the HUD and pauses it)"
+    Say "  then:    .\mypc\summarize.ps1 $fpsLog    (A/B: run twice, then .\mypc\summarize.ps1 <runA> <runB>)"
+}
 
 # ------------------------------------------------------------------- launch --
 

@@ -166,8 +166,14 @@ knob and how to A/B changes.
 .\mypc\run_mypc.ps1 -GameDir D:\path\to\game -DryRun   # show detection + plan
 .\mypc\run_mypc.ps1 -GameDir D:\path\to\game           # run it
 .\mypc\run_mypc.ps1 -GameDir D:\path\to\game -Profile mypc\profiles\rx570-4gb.json -SkipPreset balanced
+.\mypc\run_mypc.ps1 -GameDir D:\path\to\game -FpsLog -Npcs off  # JSONL telemetry + hide NPC rendering
+.\mypc\summarize.ps1 runA.jsonl runB.jsonl            # median/p95 A/B diff of two runs
 .\mypc\save_guard.ps1                                  # snapshot saves while you play (the port can freeze)
 ```
+
+`-FpsLog` writes ~4 JSON lines/s (fps, frame_ms, GPU/submit ms, 1% low, draws, VRAM, RAM)
+while the HUD is visible; `-Npcs off` skips pedestrian rendering via hashes you capture
+with `VICTORY_DRAW_MAP` (instructions in `mypc/skip/skip_npcs.txt`).
 
 ## License
 

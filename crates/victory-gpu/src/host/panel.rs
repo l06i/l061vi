@@ -550,6 +550,16 @@ struct Snapshot {
     history_ms: Vec<f32>,
 }
 
+/// `VICTORY_FPS_LOG=<file>`: `frame()` appends one JSON object per HUD tick
+/// (about 4 a second) with the snapshot's numbers; `mypc\summarize.ps1` turns
+/// runs into medians and A/B diffs. The log follows the HUD: F3 hides it and
+/// pauses the log until it is shown again.
+fn fps_log_path() -> Option<&'static std::path::PathBuf> {
+    static PATH: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    PATH.get_or_init(|| std::env::var_os("VICTORY_FPS_LOG").map(std::path::PathBuf::from))
+        .as_ref()
+}
+
 fn fps_color(fps: f64) -> [u8; 4] {
     if fps >= 25.0 {
         GREEN
@@ -1403,6 +1413,37 @@ impl Panel {
             sys_commit_gb: gb(sys_commit),
             history_ms: self.history.iter().copied().collect(),
         });
+        // `VICTORY_FPS_LOG=<file>`: one JSON object per tick, appended.
+        if let Some(path) = fps_log_path()
+            && let Some(s) = &self.snap
+            && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path)
+        {
+            use std::io::Write as _;
+            let t = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0_u128, |d| d.as_millis());
+            let _ = writeln!(
+                f,
+                "{{\"t\":{t},\"fps\":{:.3},\"frame_ms\":{:.3},\"gpu_ms\":{:.3},\"gpu_pct\":{},\"submit_ms\":{:.3},\"low1_fps\":{:.3},\"max_ms\":{:.3},\"draws\":{},\"dropped\":{},\"w\":{},\"h\":{},\"vram_used_gb\":{:.3},\"vram_shared_gb\":{:.3},\"proc_ram_gb\":{:.3},\"sys_ram_used_gb\":{:.3},\"sys_commit_gb\":{:.3},\"cpu_pct\":{:.1}}}",
+                s.fps,
+                s.frame_ms,
+                s.gpu_ms,
+                s.gpu_pct,
+                s.submit_ms,
+                s.low1_fps,
+                s.max_ms,
+                s.draws,
+                s.dropped,
+                s.width,
+                s.height,
+                s.vram_used_gb,
+                s.vram_shared_gb,
+                s.proc_ram_gb,
+                s.sys_ram_used_gb,
+                s.sys_commit_gb,
+                s.cpu_pct
+            );
+        }
         self.changed = true;
         (self.since, self.frames, self.worst) = (now, 0, 0.0);
         self.cost = now.elapsed();

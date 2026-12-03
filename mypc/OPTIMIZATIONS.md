@@ -213,7 +213,19 @@ newer GPU for the mesh-shader path.
 | `setup.ps1 -GameDir <dir>` | one-time checks (game files, build, Agility SDK, .NET 8, RAM, page file, disk). `-Apply` (as admin) sets the page file to system managed (or `-PageFileGB <n>` fixed on C:) and adds an **outbound firewall block for `game_scarlett_master.exe`** — the crash reporter has been reported to upload a memory dump on every crash. `-UnblockNetwork` reverts |
 | `run_mypc.ps1 -Profile <json>` | merges knob overrides (keys = `VICTORY_*` names without the prefix) on top of the auto-picked settings. Ships with `profiles\rx570-4gb.json` (480p output for this repo's target machine) |
 | `run_mypc.ps1 -SkipPreset <preset>` | rewrites the render-pass skip file: `conservative` = the stock first-run set, `balanced` = + RT groups (`rt probes probegather hzb hzbcpu`) every 2nd frame, `aggressive` = RT groups off + visible-effect groups (`farshadow shadow ao dof fog fogvol refl cullprev water cloudbake ptfxhit bloodcut blooddecal`) every 4th frame. Presets are starting points, not tested sets — the menu's "Risky page" warning applies: cutting a pass that *makes* something while a pass that *shows* it still runs ghosts or blacks out. `-ResetSkips` restores the stock set |
+| `run_mypc.ps1 -FpsLog` | runtime telemetry: `VICTORY_FPS_LOG` makes the panel append ~4 JSON lines/s (fps, frame_ms, gpu_ms, submit_ms, 1% low, max, draws, dropped, VRAM used/shared, RAM, CPU%) to `%LOCALAPPDATA%\victory-rx580\fps-<ts>.jsonl`. It follows the HUD: **F3** hides the HUD and pauses the log. `summarize.ps1` turns logs into medians/p95 and diffs two runs |
+| `run_mypc.ps1 -Npcs off` | hides **pedestrian rendering** via the hashes in `mypc\skip\skip_npcs.txt`. The file ships empty on purpose: the hashes identify the title's compiled shaders and can only be captured from your own run with `VICTORY_DRAW_MAP` (F9 on a busy street + a diff capture) — step-by-step instructions are in that file. Peds keep being *simulated* (traffic, audio, physics); their shadows/reflections may remain. `-Npcs on`/omitted = nothing added |
+| `summarize.ps1 <A> [B] [-SkipSec n]` | per-run stats (median/p95 frame_ms, median fps, 1% low, draws, VRAM, RAM) and a B-vs-A comparison with better/worse verdicts; `-SkipSec` drops warm-up samples |
 | `save_guard.ps1` | snapshots the save folder (`%LOCALAPPDATA%\victory\data` by default, `-From` to override) every `-Minutes` while you play, keeping the newest `-Keep` snapshots — cheap insurance against the GPU-hang freezes |
+
+### A/B workflow with telemetry
+
+1. Baseline: `.\mypc\run_mypc.ps1 -GameDir <dir> -FpsLog` — play the same ~2-minute route
+   (keep the HUD visible; F3 pauses the log when hidden).
+2. Change **one** thing (one env var, one `@key` in skip.txt, one preset).
+3. Run again with `-FpsLog`, same route, similar length.
+4. `.\mypc\summarize.ps1 <runA.jsonl> <runB.jsonl> -SkipSec 60`
+5. Keep the winner, note the row (your own `FPS_WAVE_LOG.md`), move to the next knob.
 
 ## 9. The fps-wave live switches (47 `@keys`)
 
@@ -242,14 +254,13 @@ same route): if your machine is *slower* without it, individual switches are the
 dial. Try the OFF-by-default ones one at a time with `@<key>=1` appended to skip.txt
 while the game runs.
 
-## 10. Roadmap: things Old Wolf doesn't have (proposed, not built)
+## 10. Roadmap: things Old Wolf doesn't have
 
 Ordered by value for a weak card, with feasibility from reading the code:
 
-1. **Telemetry + auto A/B reports** — `VICTORY_FPS_LOG=<file>`: the panel already computes
-   `frame_ms`, `submit_ms`, `low1_fps`, `max_ms` (`host/panel.rs`); emit one JSON line per
-   second and add a `mypc/summarize.ps1` that prints median/p95 per run and diffs two runs.
-   Automates the manual `FPS_WAVE_LOG.md` workflow. *Small Rust change; the safest first build.*
+1. ~~**Telemetry + auto A/B reports**~~ — **BUILT**: `VICTORY_FPS_LOG=<file>` appends the
+   panel snapshot (`host/panel.rs`) as JSONL ~4×/s; `mypc\summarize.ps1` prints medians/p95
+   and diffs two runs; `run_mypc.ps1 -FpsLog` wires it up.
 2. **Dynamic resolution** — `VICTORY_TARGET_MS=<ms>`: the biggest fps lever on a weak GPU.
    The title's own upscaler scale lives at upscaler-object `+0x90` (the `OWN_SCALE` patch
    writes it as a code immediate, `resolution.rs`); a runtime writer that updates it during
@@ -261,4 +272,9 @@ Ordered by value for a weak card, with feasibility from reading the code:
 4. **VRAM governor** — auto-lower `@texmax` (largest texture size, already live-switchable)
    while L0 overflow pressure persists, using `residency.rs`'s pressure signals. *Small–medium.*
 5. **Freeze detection** — `save_guard.ps1` snapshots on a timer; a deeper version watches
-   `run.log` for stalled frames and snapshots the moment the game hard-freezes. *Small.*
+   `run.log`/the fps log for stalled frames and snapshots the moment the game hard-freezes. *Small.*
+6. **True NPC removal** — `-Npcs off` hides ped *rendering* (shader skips). Removing peds
+   for real means freezing/despawning them in memory: `victory-hle`'s `mousehook.rs` already
+   locates ped entities (`ENTITY_TYPE_PED`, ped-storage stride) for aiming, so a runtime
+   entity hook is the logical next step — it needs game-side testing (a wrong write crashes
+   the title), hence roadmap and not launcher switch.
