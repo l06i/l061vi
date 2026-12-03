@@ -8,6 +8,7 @@
 #   .\mypc\run_mypc.ps1 -GameDir D:\path\to\game
 #   .\mypc\run_mypc.ps1 -GameDir D:\path\to\game -DryRun    (show detection + plan)
 #   .\mypc\run_mypc.ps1 -GameDir D:\path\to\game -Output 1280x720 -RenderScale 0.5
+#   .\mypc\run_mypc.ps1 -GameDir D:\path\to\game -Output 854x480       (true 480p window, experimental)
 #   .\mypc\run_mypc.ps1 -GameDir D:\path\to\game -UnlockTitleThreads   (off the console's 8-core mask)
 #
 # Many-thread CPUs (12+ logical) get VICTORY_CPU_PROFILE=1: the runtime's own
@@ -125,6 +126,13 @@ Say ("  tier: {0} (VRAM rule: <6 GB low, 6-10 GB mid, 10 GB+ high)" -f $tier)
 if (-not $Output) { $Output = if ($tier -eq 'igpu' -or $tier -eq 'low') { '1280x720' } else { '1920x1080' } }
 if (-not $RenderScale) { $RenderScale = if ($tier -eq 'high') { '1.0' } else { '' } }  # '' = the title's own 2/3
 
+# Same list the runtime accepts (crates/victory-loader/src/resolution.rs MODES):
+# the title's five display modes plus 854x480, this fork's experimental addition.
+$supportedOutputs = '854x480', '1280x720', '1664x936', '1920x1080', '2560x1440', '3840x2160'
+if ($supportedOutputs -notcontains $Output) {
+    Warn "VICTORY_OUTPUT=$Output is not a supported mode ($($supportedOutputs -join ', ')); the runtime will ignore it and the game keeps its own size"
+}
+
 # L0 cap: about half the VRAM may spill into shared system memory (clamped 1-6 GB).
 $l0MaxMB = [math]::Min(6144, [math]::Max(1024, [math]::Round($vramGB * 512)))
 
@@ -181,6 +189,9 @@ if ($UnlockTitleThreads) { $env:VICTORY_TITLE_AFFINITY = '0' }
 
 Say "== plan =="
 Say ("  output {0}, render scale {1}, upscaler {2}" -f $Output, $(if ($RenderScale) { $RenderScale } else { 'title 2/3' }), $settings.UPSCALER)
+if ($tier -eq 'low' -or $tier -eq 'igpu') {
+    Say "  too slow? -Output 854x480 (true 480p window, experimental) or -RenderScale 0.5 (640x360 internal under a 720p window)"
+}
 Say ("  texture pool on, L0 overflow cap {0} MB, residency{1}" -f $l0MaxMB, $(if ($limitedResidency) { ' (limited: RAM <= 32 GB)' } else { '' }))
 Say ("  CPU threads: {0}" -f $(if ($useCpuProfile) { 'VICTORY_CPU_PROFILE=1 (runtime scales thin/land/map/wide/under/view/dstorage to your core count)' } else { "THIN_THREADS=$($settings.THIN_THREADS) LAND_THREADS=$($settings.LAND_THREADS) MAP_THREADS=$(if ($settings.ContainsKey('MAP_THREADS')) { $settings.MAP_THREADS } else { 'adaptive' })" } ))
 Say ("  TITLE_HIGHEST=-1 (anti priority-inversion){0}{1}" -f $(if ($settings.ContainsKey('PLACE_APART')) { ', PLACE_APART=1 (hybrid)' } else { '' }), $(if ($UnlockTitleThreads) { ', TITLE_AFFINITY=0 (title threads UNPINNED - A/B it)' } else { '' }))

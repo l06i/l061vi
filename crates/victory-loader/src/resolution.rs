@@ -40,8 +40,16 @@
 
 use crate::frame_rate::Patched;
 
-/// Sizes the title has a display mode for (its own list, +0x615c0c0).
-pub const MODES: [(u32, u32); 5] = [(1280, 720), (1664, 936), (1920, 1080), (2560, 1440), (3840, 2160)];
+/// Sizes `VICTORY_OUTPUT` accepts: the title's own display modes (its list,
+/// +0x615c0c0: 1280x720, 1664x936, 1920x1080, 2560x1440, 3840x2160 at 60 Hz)
+/// plus 854x480, added by this fork. 854x480 is **not** in the title's list:
+/// the patch writes the size straight into the live settings and the back
+/// buffer pool's left-over check is jumped over for any size that is not
+/// 3840x2160, but the title's video-settings validation has not been seen
+/// accepting an unlisted size in testing. Experimental: if the game resets
+/// the size, ignores it or shows a wrong picture, use 1280x720 with
+/// `VICTORY_RENDER_SCALE` instead (that path is the title's own upscaler).
+pub const MODES: [(u32, u32); 6] = [(854, 480), (1280, 720), (1664, 936), (1920, 1080), (2560, 1440), (3840, 2160)];
 
 /// `VICTORY_OUTPUT=<w>x<h>`: one of [`MODES`]. `None` if unset or not one
 /// (said why).
@@ -49,7 +57,8 @@ pub fn asked_output() -> Option<(u32, u32)> {
     let spec = std::env::var("VICTORY_OUTPUT").ok()?;
     let size = parse_output(&spec);
     if size.is_none() {
-        eprintln!("VIctory: VICTORY_OUTPUT={spec}: expected one of the title's modes: 1920x1080, 2560x1440, 1280x720, 1664x936, 3840x2160");
+        let all: Vec<String> = MODES.iter().map(|(w, h)| format!("{w}x{h}")).collect();
+        eprintln!("VIctory: VICTORY_OUTPUT={spec}: expected one of: {}", all.join(", "));
     }
     size
 }
@@ -334,7 +343,9 @@ mod tests {
     fn switches_parse() {
         assert_eq!(parse_output("1920x1080"), Some((1920, 1080)));
         assert_eq!(parse_output(" 2560X1440 "), Some((2560, 1440)));
+        assert_eq!(parse_output("854x480"), Some((854, 480)), "the fork's 480p addition");
         assert_eq!(parse_output("1600x900"), None);
+        assert_eq!(parse_output("640x480"), None, "4:3 is not a supported mode");
         assert_eq!(parse_output("1080p"), None);
         assert_eq!(parse_render_scale("0.67"), Some(0.67));
         assert_eq!(parse_render_scale("0.5"), Some(0.5));

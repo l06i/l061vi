@@ -58,9 +58,23 @@ past it, groups are dropped and models vanish).
 ### Resolution & upscaling (`crates/victory-loader/src/resolution.rs`)
 | Env | Meaning |
 |---|---|
-| `VICTORY_OUTPUT=<w>x<h>` | must be one of the title's 5 modes: 1280x720, 1664x936, 1920x1080, 2560x1440, 3840x2160 |
+| `VICTORY_OUTPUT=<w>x<h>` | the title's 5 display modes: 1280x720, 1664x936, 1920x1080, 2560x1440, 3840x2160 — **plus 854x480**, this fork's experimental addition (not in the title's own mode list; the patch writes the size straight into the live settings and jumps the back-buffer pool check for any non-4K size, but the title's video-settings validation is untested with it — if the game resets the size or shows a wrong picture, fall back to 720p + render scale) |
 | `VICTORY_RENDER_SCALE=0.5..1.0` | replaces the title's own upscaler scale (2/3 default). Below 2/3 the largest render size stays 2/3. Tested at 1.0 |
 | `VICTORY_UPSCALER=6` | 6 = the title's own, 7 = AMD FidelityFX (needs `VICTORY_FIDELITYFX_DIR`). **FFX scale 0.5 crashed** (run res-6) — don't combine upscaler 7 with `VICTORY_FFX_SCALE=0.5` |
+
+#### Two resolution layers — and how to go below 720p
+
+`VICTORY_OUTPUT` sets the **window/back buffer**; `VICTORY_RENDER_SCALE` sets what the
+game actually **renders** before the title's upscaler enlarges it. The auto profile's
+720p tier with the title's 2/3 scale already *renders* at ~854x480 internally. To go
+lower than that:
+
+| Goal | Command | What happens |
+|---|---|---|
+| True 480p window | `-Output 854x480` | everything (render, upscale, back buffers, present) shrinks to 480p class; with the default 2/3 scale the internal render is ~570x320. Experimental — see above |
+| 480p window, sharper internal | `-Output 854x480 -RenderScale 1.0` | renders at 854x480, no upscaling — the sharpest true-480p picture, more GPU work |
+| 720p window, sub-480p internal | `-Output 1280x720 -RenderScale 0.5` | renders 640x360, title's upscaler enlarges to the 720p window |
+| Max fps on a weak card | `-Output 854x480` (+ default skips) | smallest pixel count end to end; the RX 570 4 GB recipe in §7 |
 
 ### Memory / VRAM (`residency.rs`, `resource.rs`, `host.rs`, `pool.rs`)
 | Env | Meaning |
@@ -177,10 +191,12 @@ What the auto profile picks for this machine (`-DryRun` shows it):
 | Title threads | still on the console mask by default | test `-UnlockTitleThreads` (`VICTORY_TITLE_AFFINITY=0`): the title's pool is sized for the console's 8 cores, and Broadwell per-core speed is roughly half the reference i5-9600K's, so expect a **small** win at best — A/B it, same route twice |
 | RAM | 12 GB is **below the 16 GB floor** | fixed page file **32–48 GB on an SSD** (System managed also works); watchdog `MaxGB=27`, `MinFreeGB=0.75` auto so it doesn't kill the game the moment RAM fills |
 | Effects | stock skip set at 0% (`bvhskin sptrace sprays spfilter spinject killfx`), ambient substitute on, audio off, sun shadows off | 4 GB VRAM overflows constantly; every skipped pass helps more here than on the 8 GB reference |
+| Going below 720p | the 720p tier already *renders* at ~480p internally (title's 2/3 scale) | for the full effect, `-Output 854x480` (true 480p window, experimental — see the resolution section) or `-RenderScale 0.5` (640x360 internal) |
 
 Honest expectations: the reference RX 580 **8 GB** machine ran 10–18 fps at 1080p
 2/3 scale; a 4 GB RX 570 has half the VRAM (more overflow stutter) and the Xeon has
-lower clocks — plan on single-digit to low-teens fps at 720p. The 28 threads shorten
+lower clocks — plan on single-digit to low-teens fps at 720p, a few more with a true
+480p window. The 28 threads shorten
 loading and Prepare time; they cannot fix VRAM or RAM. **The single biggest upgrade
 is RAM** (used DDR4 server memory for LGA2011-3 is cheap — 32 GB removes the OOM
 watchdog and page-file thrashing entirely), then a bigger-VRAM Polaris-class card or
