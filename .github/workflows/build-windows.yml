@@ -66,7 +66,23 @@ jobs:
                .\mypc\setup.ps1 -GameDir D:\path\to\game          (checks)
                .\mypc\run_mypc.ps1 -GameDir D:\path\to\game       (play)
           '@ | Set-Content (Join-Path $stage "INSTALL.txt")
+          # Self-check: the package is only useful with the runtime and the tools in it.
+          $must = @(
+            "target\release\victory.exe",
+            "mypc\run_mypc.ps1",
+            "mypc\summarize.ps1",
+            "mypc\setup.ps1",
+            "mypc\save_guard.ps1",
+            "mypc\skip\skip_npcs.txt",
+            "INSTALL.txt",
+            "rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe"
+          )
+          foreach ($f in $must) {
+            if (-not (Test-Path (Join-Path $stage $f))) { throw "package is missing $f" }
+          }
+          "victory.exe in package: {0:N1} MB" -f ((Get-Item (Join-Path $stage "target\release\victory.exe")).Length / 1MB)
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath "$name.zip"
+          "zip size: {0:N1} MB" -f ((Get-Item "$name.zip").Length / 1MB)
           "ZIP=$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Upload artifact
