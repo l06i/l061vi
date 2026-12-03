@@ -1,0 +1,290 @@
+# MyPC profile for the Old Wolf / VIctory GTA VI runtime.
+#
+# Detects your PC (GPU + VRAM, CPU cores, hybrid or not, RAM, page file) and
+# sets the VICTORY_* knobs for it, then starts the game like rx580\run_rx580.ps1
+# does. Run from the repo root, NOT as administrator (an elevated session has
+# its own driver shader cache):
+#
+#   .\mypc\run_mypc.ps1 -GameDir D:\path\to\game
+#   .\mypc\run_mypc.ps1 -GameDir D:\path\to\game -DryRun    (show detection + plan)
+#   .\mypc\run_mypc.ps1 -GameDir D:\path\to\game -Output 1280x720 -RenderScale 0.5
+#
+# The quality byte patches and the skip lists are the ones tested by
+# rx580\run_rx580.ps1 (they are tied to game build 1.0.2.x - when you update
+# this fork, diff that script and re-verify the patch addresses).
+#
+# See mypc\OPTIMIZATIONS.md for what every knob does and how to A/B it.
+
+param(
+    [Parameter(Mandatory)][string]$GameDir,
+    [string]$Exe = "$PSScriptRoot\..\target\release\victory.exe",
+    [string]$Output = '',          # '' = auto: 1280x720 below 6 GB VRAM, else 1920x1080
+    [string]$RenderScale = '',     # '' = auto: 1.0 at 10 GB+ VRAM, else the title's 2/3
+    [string]$FidelityFxDir = '',   # FidelityFX SDK dir; also sets VICTORY_UPSCALER=7
+    [switch]$Sound,                # audio decoding is off by default (like stock)
+    [switch]$SunShadow,            # sun shadows are off by default (like stock)
+    [switch]$KeepQuality,          # no LOD / shadow / effect cuts
+    [int]$Fg = 0,                  # 2 or 3: frame generation on a second GPU (iGPU)
+    [switch]$NoMenu,               # do not start the mod menu (Numpad 0 shows it)
+    [double]$MaxGB = -1,           # -1 = auto from RAM; game is closed above this private memory
+    [double]$MinFreeGB = 1.5,      # watchdog also closes the game below this free RAM
+    [switch]$NoHybridPinning,      # never set VICTORY_PLACE_APART (hybrid CPUs)
+    [switch]$DryRun
+)
+
+$ErrorActionPreference = 'Stop'
+function Say($text) { Write-Host $text }
+function Warn($text) { Write-Host "  [!] $text" -ForegroundColor Yellow }
+
+# ---------------------------------------------------------------- detection --
+
+Say "== detecting hardware =="
+
+$gpus = @()
+$regVram = @{}
+$class = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+Get-ChildItem $class -ErrorAction SilentlyContinue | ForEach-Object {
+    $p = $_.GetValue('DriverDesc')
+    $qw = $_.GetValue('HardwareInformation.qwMemorySize')
+    if ($p -and $qw) { $regVram[$p] = [math]::Round($qw / 1GB, 1) }
+}
+foreach ($g in (Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue)) {
+    if (-not $g.Name -or $g.Name -match 'Basic Display|Remote Display|Paravirtual|Microsoft Basic') { continue }
+    $vram = $null
+    if ($regVram.ContainsKey($g.Name)) { $vram = $regVram[$g.Name] }
+    elseif ($g.AdapterRAM) {
+        # AdapterRAM is a uint32: wrong for cards over 4 GB, so only trust it below that.
+        if ($g.AdapterRAM -lt 4GB) { $vram = [math]::Round($g.AdapterRAM / 1GB, 1) }
+    }
+    $gpus += [pscustomobject]@{ Name = $g.Name; VramGB = $vram }
+}
+$smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
+if ($smi) {
+    try {
+        $smiOut = & nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits 2>$null
+        foreach ($line in @($smiOut)) {
+            $parts = "$line".Split(',')
+            if ($parts.Count -ge 2) {
+                $name = $parts[0].Trim()
+                $mb = 0
+                if ([int]::TryParse($parts[1].Trim(), [ref]$mb)) {
+                    $hit = $false
+                    foreach ($e in $gpus) { if ($e.Name -eq $name) { $e.VramGB = [math]::Round($mb / 1024, 1); $hit = $true } }
+                    if (-not $hit) { $gpus += [pscustomobject]@{ Name = $name; VramGB = [math]::Round($mb / 1024, 1) } }
+                }
+            }
+        }
+    } catch { }
+}
+if ($gpus.Count -eq 0) { throw 'no GPU detected - is this Windows with a display adapter?' }
+
+$isIGpuName = 'UHD Graphics|HD Graphics|Iris|Intel.*Graphics|Radeon\(TM\) Graphics|Vega \d Graphics|ApU'
+$dgpu = $gpus | Where-Object { $_.Name -notmatch $isIGpuName } | Sort-Object -Property VramGB -Descending
+$gpu = if ($dgpu) { $dgpu | Select-Object -First 1 } else { $gpus | Select-Object -First 1 }
+$gpuIsIGpu = (-not $dgpu) -or ($gpu.Name -match $isIGpuName)
+
+$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+if (-not $cpu) { $cpu = [pscustomobject]@{ Name = 'unknown CPU'; NumberOfCores = 0; NumberOfLogicalProcessors = 0 } }
+$cores = [int]$cpu.NumberOfCores
+$logical = [int]$cpu.NumberOfLogicalProcessors
+$hybrid = ("$($cpu.Name)" -match 'i[3579]-1[2-9]\d{2}') -or ("$($cpu.Name)" -match 'Core\s*Ultra')
+$ramGB = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB, 0)
+$pageFileAuto = [bool](Get-CimInstance Win32_ComputerSystem).AutomaticManagedPagefile
+$pf = Get-CimInstance Win32_PageFileUsage -ErrorAction SilentlyContinue
+$pageFileGB = if ($pf) { [math]::Round((($pf | Measure-Object AllocatedBaseSize -Sum).Sum) / 1024, 1) } else { 0 }
+
+Say ("  GPU : {0}" -f $gpu.Name)
+if ($gpuIsIGpu) { Say "        (integrated - no dedicated VRAM, expect heavy sharing)" }
+if ($gpu.VramGB) { Say ("  VRAM: {0} GB" -f $gpu.VramGB) }
+Say ("  CPU : {0} ({1} cores / {2} threads{3})" -f "$($cpu.Name)".Trim(), $cores, $logical, $(if ($hybrid) { ', hybrid P+E' } else { '' }))
+Say ("  RAM : {0} GB, page file {1}" -f $ramGB, $(if ($pageFileAuto) { 'system managed' } else { "$pageFileGB GB fixed" }))
+
+# VRAM: prefer nvidia-smi/registry, else assume 8 if unknown on a dGPU (never guess above 8)
+$vramGB = if ($gpu.VramGB) { [double]$gpu.VramGB } elseif ($gpuIsIGpu) { 0.0 } else { 8.0 }
+
+# ------------------------------------------------------------------- tier ----
+
+$tier = 'igpu'
+if (-not $gpuIsIGpu) {
+    if ($vramGB -lt 6) { $tier = 'low' }
+    elseif ($vramGB -lt 10) { $tier = 'mid' }   # the stock RX 580 8 GB profile
+    else { $tier = 'high' }
+}
+Say ("  tier: {0} (VRAM rule: <6 GB low, 6-10 GB mid, 10 GB+ high)" -f $tier)
+
+# ---------------------------------------------------------------- settings --
+
+if (-not $Output) { $Output = if ($tier -eq 'igpu' -or $tier -eq 'low') { '1280x720' } else { '1920x1080' } }
+if (-not $RenderScale) { $RenderScale = if ($tier -eq 'high') { '1.0' } else { '' } }  # '' = the title's own 2/3
+
+# L0 cap: about half the VRAM may spill into shared system memory (clamped 1-6 GB).
+$l0MaxMB = [math]::Min(6144, [math]::Max(1024, [math]::Round($vramGB * 512)))
+
+if ($MaxGB -lt 0) {
+    $MaxGB = if ($ramGB -le 32) { 27 } elseif ($ramGB -le 48) { 34 } else { 40 }
+}
+$limitedResidency = ($ramGB -le 32)
+
+$thinThreads = [math]::Min(8, [math]::Max(2, $logical - 2))
+$landThreads = if ($logical -ge 12) { 3 } else { 2 }
+# MAP_THREADS unset = adaptive ("by how much there is to map"); pinned to 1 only on small CPUs.
+$mapThreads = if ($logical -ge 8) { '' } else { '1' }
+
+$settings = @{
+    OUTPUT = $Output; UPSCALER = $(if ($FidelityFxDir) { '7' } else { '6' }); PANEL = '1'; AMBIENT = '1'; AMBIENT_FLOOR = '0.15'; SKIP_CLEAR = '1'; SKIP_MOVIES = '1'; PROCESS_PRIORITY = 'normal'
+    # texture / VRAM management
+    RESIDENCY = '1'; TEXTURE_POOL = '1'; LEVELS_ON_DEMAND = '0'; POOL_BLOCK_MB = '16'
+    POOL_SPARE_BLOCKS = '4'; POOL_STAGING_BLOCKS = '2'; RIPE_BLOCKS = '2'; TEXTURE_KEEP = '2'; TEXTURE_OVERFLOW_L0 = '1'
+    L0_MAX_MB = "$l0MaxMB"; CARD_ROOM_FOR_TARGETS_MB = '384'; CARD_ROOM_FOR_BUFFERS = '0'; CARD_BUFFERS_MIN_MB = '1'
+    BAKE_TEXTURES_MS = '8000'; TEXTURE_NO_WAIT = '1'
+    # submission (values as tested in rx580\run_rx580.ps1)
+    RELAY = '1'; CARD_STEPS = '2'; FILL_TITLE = '1'; WIDE_BACK = '1'; CARD_REHASH_RUNS = '1'; JOIN_COPIES = '1'
+    INDIRECT_WINDOW = '1'; RELAY_COPY = '1'; PLACED_ORDER = '1'; INDIRECT_BATCH = '2'; MESH_BATCH = '8'; MESH_SLOT_MB = '32'; JOIN_PARTS = '16'
+    CARD_AWAKE = '0'
+    # CPU
+    TITLE_HIGHEST = '-1'; THIN = '1'; THIN_THREADS = "$thinThreads"; LAND_THREADS = "$landThreads"; PIPELINE_BOOK = '1'
+}
+if ($limitedResidency) { $settings.RESIDENCY_LIMITED = '1' }
+if ($mapThreads) { $settings.MAP_THREADS = $mapThreads }
+if ($hybrid -and -not $NoHybridPinning) { $settings.PLACE_APART = '1' }  # victory-list helpers to E-cores; A/B it
+if ($RenderScale) { $settings.RENDER_SCALE = $RenderScale }
+
+foreach ($k in $settings.Keys) { Set-Item "Env:VICTORY_$k" $settings[$k] }
+if (-not $Sound) { $env:VICTORY_AUDIO = 'off' }
+if ($Fg -ge 2) { $env:VICTORY_IGPU_FG = "$Fg" }
+if ($FidelityFxDir) { $env:VICTORY_FIDELITYFX_DIR = $FidelityFxDir }
+
+Say "== plan =="
+Say ("  output {0}, render scale {1}, upscaler {2}" -f $Output, $(if ($RenderScale) { $RenderScale } else { 'title 2/3' }), $settings.UPSCALER)
+Say ("  texture pool on, L0 overflow cap {0} MB, residency{1}" -f $l0MaxMB, $(if ($limitedResidency) { ' (limited: RAM <= 32 GB)' } else { '' }))
+Say ("  THIN_THREADS={0} LAND_THREADS={1} MAP_THREADS={2} TITLE_HIGHEST=-1{3}" -f $thinThreads, $landThreads, $(if ($mapThreads) { $mapThreads } else { 'adaptive' }), $(if ($settings.ContainsKey('PLACE_APART')) { ', PLACE_APART=1 (hybrid)' } else { '' }))
+Say ("  audio off, sun shadows off, quality cuts on (switches: -Sound -SunShadow -KeepQuality)")
+Say ("  memory watchdog: close game above {0} GB private, below {1} GB free RAM" -f $MaxGB, $MinFreeGB)
+
+# ------------------------------------------------------------- prerequisites --
+
+$game = Join-Path $GameDir 'game_scarlett_master.exe'
+$problems = @()
+if (-not (Test-Path $game)) { $problems += "no game_scarlett_master.exe in $GameDir (your own copy of the Xbox Series files)" }
+if (-not (Test-Path $Exe)) { $problems += "no $Exe - build it first: cargo build --release" }
+$exeDir = Split-Path -Parent $Exe
+if (-not (Test-Path (Join-Path $exeDir 'D3D12\D3D12Core.dll')) -and -not (Test-Path (Join-Path $exeDir 'D3D12Core.dll'))) {
+    $problems += 'no D3D12Core.dll (Agility SDK) in a D3D12 folder next to victory.exe'
+}
+if (-not $NoMenu -and -not (Test-Path "${env:ProgramFiles}\dotnet\shared\Microsoft.WindowsDesktop.App\8.0.*")) {
+    $problems += '.NET 8 Desktop Runtime missing (needed for the mod menu; skip with -NoMenu)'
+}
+if ($ramGB -lt 32) { $problems += ("only {0} GB RAM: the game commits about 32 GB, expect OOM closes" -f $ramGB) }
+if (-not $pageFileAuto -and $pageFileGB -lt 20) {
+    $problems += ("page file is {0} GB: set it to System managed or a fixed 24 GB+ on an SSD" -f $pageFileGB)
+}
+if ($gpuIsIGpu) { $problems += 'no dedicated GPU detected: this port is experimental even on an RX 580, iGPUs are untested' }
+
+if ($problems.Count -gt 0) {
+    Say "== checks =="
+    foreach ($p in $problems) { Warn $p }
+} else {
+    Say "== checks == all good"
+}
+if ($DryRun) { Say "(DryRun: not starting the game)"; return }
+if (-not (Test-Path $game)) { throw "cannot run: $GameDir has no game files" }
+if (-not (Test-Path $Exe)) { throw "cannot run: no $Exe" }
+
+# ------------------------------------------------------------------ patches --
+
+# In-memory byte patches (address=new:expected); the file on disk is not touched, and a patch is
+# only applied where the expected bytes are found. Same list as rx580\run_rx580.ps1.
+$patch = @('0x28d0d60=31c0c3:ffc9f7c1f7ffffff0f94c0c3')
+if (-not $KeepQuality) {
+    # quality settings (the idea and most addresses are from ToLIManl/VIctory-Hydra's engine.rs, GPL-3.0-or-later):
+    # volumetrics 128, LOD scale 0.05, small object cull 3.5, vehicle LOD bias 1.5
+    $patch += @(
+        '0x1c9bea0=31c085c9b980000000c605c48b8b0601909090c4e279f7c9890582578b0683c007890d61578b0689055f578b06c3:31c085c9b980000000c605c48b8b06010f9fc0c4e279f7c9890582578b0683c007890d61578b0689055f578b06c3',
+        '0x224360a=b8cdcc4c3d8905ebabf107c5f96ec090:c5fa1086d4000000c5fa1105e6abf107',
+        '0x2243651=c705f161600400006040909090909090:c5fa10860c010000c5fa1105eb616004',
+        '0x2243720=c70526d1d9060000c03f909090:c5fa108684010000e813bcca03',
+        '0x1df504d=c5f81105af913608:c5f81105ab913608'
+    )
+    # trees, water, reflections, terrain detail
+    $patch += @(
+        '0x22436ff=31c990909090:8b8e78010000',
+        '0x2243715=31c990909090:8b8e78010000',
+        '0x22436e9=31c990909090:8a8e7c010000',
+        '0x224370a=31c990909090:8b8e80010000',
+        '0x2243738=31c931d29090909090909090:8b8e800000008b96b8000000',
+        '0x224375c=31c990909090:8b8e6c010000',
+        '0x2243751=31c990909090:8b8ea8000000',
+        '0x22436c7=31c990909090:8b8e94010000',
+        '0x22436d5=31c990909090:8b8e90010000',
+        '0x2243602=31c990:8b4e74',
+        '0x5702764=39c09090:83797400',
+        '0x5b830cf=b80001000090894604b89000000090894608:8b87a00100008946048b87a4010000894608',
+        '0x5b83101=31c990909090:8b8fbc010000',
+        '0x2243767=31c931d29090909090:8b4e608b96d0000000',
+        '0x224361f=31c931d29090909090:8b4e708b9628010000',
+        '0x2243639=31c090909090:8b86b0000000',
+        '0x1a66060=41b90100000090:448b8f8c010000',
+        '0x45f48b=9090909090909090:c5fa5f05457ab605'
+    )
+    if (-not $SunShadow) {
+        $patch += @(
+            '0x5705b63=c705cb72dd0200000000:c705cb72dd0204000000',
+            '0x97dc50=b90000000083f800:b90400000083f804',
+            '0xcc146b=c70000004842:c7003d8d3043',
+            '0x1ce8bb7=be0002000083fa03eb0d:be0004000083fa03770d',
+            '0x5ad0b19=31c090909090:8b805c010000',
+            '0x22436f4=31c990909090:8b8e54010000',
+            '0x5ad0a73=31c990909090:8a8e50010000',
+            '0x5ad0a87=31c090909090:8a8659010000',
+            '0x5ad0a66=c5f857c090909090:c5fa1086bc000000',
+            '0x5ad09fd=c5f857c090909090:c5fa1086c4010000',
+            '0xcc1a8c=31c990:8b4868',
+            '0x2243775=31c99090909090:837e68030f9dc1'
+        )
+    }
+}
+$env:VICTORY_PATCH = $patch -join ','
+
+# --------------------------------------------------------------- skip file ---
+
+# What the menu switches while the game runs (rx580/skip/skip_*.txt): passes left out, or run
+# every 2nd or 4th frame. Same first-run set as stock; the menu keeps your own choices in
+# %LOCALAPPDATA%\victory-rx580.
+$state = Join-Path $env:LOCALAPPDATA 'victory-rx580'
+New-Item -ItemType Directory -Force $state | Out-Null
+$skipFile = Join-Path $state 'skip.txt'
+if (-not (Test-Path (Join-Path $state 'modmenu.json'))) {
+    $first = foreach ($k in 'bvhskin', 'sptrace', 'sprays', 'spfilter', 'spinject', 'killfx') { '%0'; Get-Content (Join-Path "$PSScriptRoot\..\rx580\skip" "skip_$k.txt") }
+    Set-Content $skipFile $first
+}
+$env:VICTORY_SKIP_FILE = $skipFile
+
+# ------------------------------------------------------------------- launch --
+
+if (-not $NoMenu) {
+    $menu = Join-Path "$PSScriptRoot\..\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe"
+    if (Test-Path $menu) { Start-Process $menu } else { "no mod menu: dotnet build rx580\modmenu -c Release (.NET 8 SDK)" }
+}
+
+$watch = $null
+if (-not $DryRun) {
+    # memory watchdog: a run can take 20 GB and more
+    $watch = Start-Job -ArgumentList $MaxGB, $MinFreeGB -ScriptBlock {
+        param($maxGB, $minFreeGB)
+        Start-Sleep 5
+        while ($p = Get-Process victory -ErrorAction SilentlyContinue | Select-Object -First 1) {
+            $free = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB
+            if ($p.PrivateMemorySize64 / 1GB -gt $maxGB -or $free -lt $minFreeGB) { Stop-Process -Id $p.Id -Force; return 'closed by the memory watchdog' }
+            Start-Sleep 2
+        }
+    }
+}
+
+$runArgs = @('run') + $(if (-not $DryRun) { '--execute' }) + @('--console', 'series-s', $game)
+& $Exe @runArgs
+$code = $LASTEXITCODE
+if ($watch) {
+    $watchResult = Receive-Job $watch -Wait -AutoRemoveJob
+    if ($watchResult) { Say $watchResult }
+}
+Say "exit code $code"

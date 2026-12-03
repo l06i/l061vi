@@ -154,6 +154,18 @@ Old Wolf is Windows only. For Linux (Proton) there is a community guide: **[LINU
 
 Technical notes, measurements and all `VICTORY_*` switches: **[rx580/NOTES.md](rx580/NOTES.md)**. Build with `cargo build --release -p victory`, run with `rx580/run_rx580.ps1`.
 
+## Tuning for your own PC
+
+**[mypc/](mypc/OPTIMIZATIONS.md)** holds a per-PC profile added on top of the stock RX 580 settings:
+`mypc/run_mypc.ps1` detects your GPU/VRAM, CPU (cores, hybrid or not) and RAM, picks the
+matching `VICTORY_*` settings and starts the game; `mypc/OPTIMIZATIONS.md` documents every
+knob and how to A/B changes.
+
+```powershell
+.\mypc\run_mypc.ps1 -GameDir D:\path\to\game -DryRun   # show detection + plan
+.\mypc\run_mypc.ps1 -GameDir D:\path\to\game           # run it
+```
+
 ## License
 
 **GPL-3.0-or-later**, see [LICENSE](LICENSE). The source of every released `victory.exe` is in this repository (each release names its commit).

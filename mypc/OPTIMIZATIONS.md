@@ -1,0 +1,152 @@
+# Tuning this port for your PC
+
+`mypc\run_mypc.ps1` detects your hardware and picks the `VICTORY_*` settings for it.
+This guide explains what it does, what every knob means, and how to test changes safely.
+
+Everything here follows the project's own discipline (see `FPS_WAVE_LOG.md`):
+**change one thing at a time, A/B it, write down what happened.**
+
+---
+
+## 1. Build & prerequisites (Windows)
+
+```powershell
+cargo build --release            # needs the Rust toolchain from rust-toolchain.toml + MSVC build tools
+dotnet build rx580\modmenu -c Release   # optional: the in-game mod menu (.NET 8 SDK)
+```
+
+- `D3D12Core.dll` (Agility SDK) must be in a `D3D12` folder next to `victory.exe`.
+- **.NET 8 Desktop Runtime** is only needed for the mod menu (`-NoMenu` skips it).
+- **Do not run as administrator**: an elevated session gets its own driver shader
+  cache, so every prepared shader cache is wasted.
+- Your own copy of the Xbox Series game files (`game_scarlett_master.exe`).
+  No game files belong in this repo.
+
+## 2. What the auto profile does
+
+Detection: GPU name + VRAM (nvidia-smi, registry `HardwareInformation.qwMemorySize`,
+or `AdapterRAM`), CPU cores/threads + hybrid (P/E) detection, total RAM, page file.
+
+| Tier | Rule | Output | Render scale | L0 overflow cap |
+|---|---|---|---|---|
+| `high` | dGPU, VRAM ≥ 10 GB | 1920x1080 | 1.0 (native) | 2048–6144 MB (½ VRAM, clamped) |
+| `mid` | dGPU, 6–10 GB (the stock RX 580 case) | 1920x1080 | title's 2/3 | 4096 MB |
+| `low` | dGPU, < 6 GB | 1280x720 | title's 2/3 | 1024–3072 MB |
+| `igpu` | no dedicated GPU | 1280x720 | title's 2/3 | 1024 MB, expect heavy sharing |
+
+Other rules:
+
+| Detected | Setting chosen |
+|---|---|
+| RAM ≤ 32 GB | `RESIDENCY_LIMITED=1` (budgets of a smaller PC), watchdog `MaxGB=27` |
+| RAM 33–48 GB | watchdog `MaxGB=34` |
+| RAM > 48 GB | watchdog `MaxGB=40` |
+| logical cores ≤ 8 | `THIN_THREADS=logical-2` (min 2), `LAND_THREADS=2`, `MAP_THREADS=1` |
+| logical cores ≥ 12 | `THIN_THREADS` up to 8, `LAND_THREADS=3`, `MAP_THREADS` left adaptive |
+| Intel 12th gen+ / Core Ultra (hybrid) | `PLACE_APART=1` (victory-list helpers to E-cores); `-NoHybridPinning` to disable |
+| always | `TITLE_HIGHEST=-1` (fixes the priority-inversion stalls), `THIN=1`, `PIPELINE_BOOK=1`, `RELAY=1`, `CARD_STEPS=2`, `FILL_TITLE=1`, `MESH_SLOT_MB=32`, audio off, sun shadows off, quality cuts on |
+
+**Mesh shaders need no profile change**: the runtime detects `MeshShaderTier`
+itself (`crates/victory-gpu/src/host.rs`) and only emulates mesh shaders with
+compute on GPUs that lack them (RX 580/Polaris, GTX 10xx/16xx/20xx). On
+RX 6000+/RTX 30+ the native path is used automatically; `MESH_SLOT_MB=32`
+still matters (a 32 MB slot holds 202–780 groups of the sizes the title uses;
+past it, groups are dropped and models vanish).
+
+## 3. The knobs, grouped
+
+### Resolution & upscaling (`crates/victory-loader/src/resolution.rs`)
+| Env | Meaning |
+|---|---|
+| `VICTORY_OUTPUT=<w>x<h>` | must be one of the title's 5 modes: 1280x720, 1664x936, 1920x1080, 2560x1440, 3840x2160 |
+| `VICTORY_RENDER_SCALE=0.5..1.0` | replaces the title's own upscaler scale (2/3 default). Below 2/3 the largest render size stays 2/3. Tested at 1.0 |
+| `VICTORY_UPSCALER=6` | 6 = the title's own, 7 = AMD FidelityFX (needs `VICTORY_FIDELITYFX_DIR`). **FFX scale 0.5 crashed** (run res-6) — don't combine upscaler 7 with `VICTORY_FFX_SCALE=0.5` |
+
+### Memory / VRAM (`residency.rs`, `resource.rs`, `host.rs`, `pool.rs`)
+| Env | Meaning |
+|---|---|
+| `VICTORY_RESIDENCY=1` | host-memory admission: samples RAM/commit 1x/s, limits texture prefetch and frees idle blocks under pressure |
+| `VICTORY_RESIDENCY_LIMITED=1` | budgets of a smaller PC (RAM ≤ 32 GB) |
+| `VICTORY_TEXTURE_POOL=1`, `POOL_BLOCK_MB`, `POOL_SPARE_BLOCKS`, `POOL_STAGING_BLOCKS`, `RIPE_BLOCKS` | the queued texture-block pool (`=0` makes every allocation its own — more stutter) |
+| `VICTORY_TEXTURE_KEEP` | VRAM eviction: how long freed texture memory is kept (`=0` is the older 5 s rule) |
+| `VICTORY_TEXTURE_OVERFLOW_L0=1`, `VICTORY_L0_MAX_MB` | let static textures spill into shared system memory when dedicated VRAM nears capacity; L0 cap also bounded at 82% of shared memory |
+| `VICTORY_CARD_ROOM_FOR_TARGETS_MB`, `CARD_ROOM_FOR_BUFFERS`, `CARD_BUFFERS_MIN_MB` | how much VRAM headroom is kept for render targets / buffers |
+| `VICTORY_BAKE_TEXTURES_MS`, `TEXTURE_NO_WAIT` | bake-time budget for texture uploads |
+
+### Submission / GPU side (`host.rs`, `card_steps.rs`, `send.rs`)
+| Env | Meaning |
+|---|---|
+| `VICTORY_RELAY=1` | relay stage 1 for submissions (stage 2 is default; 1 fixed drawn walls of the first room) |
+| `VICTORY_CARD_STEPS=2`, `CARD_AWAKE=0` | constant fills on the card per frame; `CARD_AWAKE=1` keeps clocks up between submissions |
+| `VICTORY_FILL_TITLE=1` | cuts the ~3,300 constant fills/frame the title does down to 0–220 |
+| `WIDE_BACK`, `CARD_REHASH_RUNS`, `JOIN_COPIES`, `INDIRECT_WINDOW`, `RELAY_COPY`, `PLACED_ORDER`, `INDIRECT_BATCH`, `JOIN_PARTS` | batching knobs from the tested rx580 set |
+| `VICTORY_MESH_BATCH=8`, `VICTORY_MESH_SLOT_MB=32` | emulated-mesh batching; slot size is the vanish fix above |
+| `VICTORY_MESH_CLAMP_BATCH=0` | turns the batched indirect clamp off (hang-avoidance experiment) |
+| `VICTORY_COPY_DEST_FIX`, `CARD_STEPS_SRV`, `MESH_BATCH_SYNC` | barrier/flag fixes meant against GPU hangs |
+
+### CPU (`list/thin.rs`, `xmem.rs`, `land.rs`, `cores.rs`, `kernel.rs`)
+| Env | Meaning |
+|---|---|
+| `VICTORY_THIN=1`, `THIN_THREADS=n` | list calls are only written down and handed to n translating threads (shard-pooled to avoid lock contention) |
+| `VICTORY_LAND_THREADS=n` | how many threads land resources |
+| `VICTORY_MAP_THREADS=n` | page-mapping parallelism; unset = adaptive ("by how much there is to map") |
+| `VICTORY_TITLE_HIGHEST=-1` | stops the title's "highest"-priority job threads from starving the submitting threads (stalls 22/32 → 0/300 measured) |
+| `VICTORY_PIPELINE_BOOK=1` | pipeline bookkeeping thread |
+| `VICTORY_PLACE_APART=1`, `VICTORY_PLACE_LANE=1`, `VICTORY_TITLE_AFFINITY=0` | hybrid-CPU pinning: helpers to E-cores, lane to P-cores, lifts the Xbox 6-core affinity mask. Note: moving *all* helpers to E-cores measured **+5 ms** (regression) — `PLACE_APART` is the gentler ported variant |
+
+### Quality / effects (patches + skip lists + `ambient.rs`)
+| Env / file | Meaning |
+|---|---|
+| `VICTORY_PATCH=addr=new:expected,...` | in-memory byte patches (LOD scale 0.05, volumetrics, tree/water/reflection cuts, sun-shadow cut). Only applied where the expected bytes match — safe across minor builds, **re-verify after game updates** |
+| `VICTORY_SKIP_FILE=<file>` | render passes left out: `%0` lines = off, `%2`/`%4` = every 2nd/4th frame. Stock first-run set: `bvhskin, sptrace, sprays, spfilter, spinject, killfx` at 0%. Lists in `rx580\skip\`. `TemporalResolve` of the screen probes must keep running or daylight goes black |
+| `VICTORY_SKIP_PIPELINES=<hash,..>` | skip by shader hash, live |
+| live switches in skip.txt | `@ambient=`, `@texmax=` (largest texture size), `@audio=`, `@fg=` |
+| `VICTORY_AMBIENT=1`, `AMBIENT_FLOOR=0.15` | cheap ambient light substitute (no RT probes) |
+| `VICTORY_AUDIO=off`, `SKIP_MOVIES=1` | audio decoding off (on-demand with `-Sound`), intro movies skipped |
+
+### Diagnostics
+| Env | Meaning |
+|---|---|
+| `VICTORY_PANEL=1` | on-screen run numbers (fps, draws, card busy) |
+| `VICTORY_DRAW_MAP=<file>` | one-frame draw breakdown to a file |
+| `run.log` | tracing output; `VICTORY_PREP_PARTS=1` adds a per-second prep/waits breakdown (see `FPS_WAVE_LOG.md` Task 10) |
+
+## 4. OS-level checklist (matters more than any env var)
+
+1. **Page file on, on an SSD.** The game commits ~32 GB: RAM + page file ≥ 40 GB.
+   System managed, or a fixed 24 GB+ with 16–24 GB RAM. Too small = OOM closes.
+2. **~2 GB free on C:** (shader cache + saves). Cache location: `VICTORY_CACHE_DIR` / `VICTORY_DATA_DIR`.
+3. **Keep the GPU driver current** (the runtime translates shaders per driver).
+4. **First run is slow** — pipelines build for 10–20 minutes and stay better afterwards.
+5. Reported by the community around this port family: the game's crash reporter has been
+   seen uploading a memory dump on every crash. **Block `game_scarlett_master.exe` in
+   Windows Defender Firewall (outbound)** if you don't want that. Also: only build from
+   this source — fake "optimized GTA 6 port" builds with malware are circulating.
+
+## 5. How to A/B a change (the project's own method)
+
+1. Run with the panel on (`PANEL=1` is already set) and play the same ~2 minutes
+   (same route, same time of day) each time.
+2. Flip **one** env var (or one skip line), run again, compare median frame time
+   and card-busy % — not the minimum fps.
+3. Keep what wins, note it (a row in your own `MY_LOG.md` like `FPS_WAVE_LOG.md`),
+   move to the next knob.
+4. The mod menu (Numpad 0 / F8) toggles passes live without restarting: object and
+   vehicle detail, ambient light, largest texture size, sound, frame generation.
+   "Risky page" groups can leave ghosts/black areas when off (a pass that makes
+   something is off while the one that shows it still runs).
+
+Known dead ends (`FPS_WAVE_LOG.md`, do not repeat): shared depth-normal tile,
+packed instance count as ExecuteIndirect count, keeping the pending mesh wave open,
+same-list staged constant snapshots, all helpers on E-cores, `VICTORY_SEND_BAR=1`.
+
+## 6. Stability notes
+
+- The GPU can hang (driver reset) — seen 5–39 minutes in on the reference PC.
+  `killfx` off (default) removed hangs in the sessions tested, but **save often**.
+- Missing/blurry textures and load stutters are expected; they shrink across runs
+  (shader cache).
+- Frame generation (`-Fg 2|3`, needs a second GPU/iGPU) is experimental and tears
+  at low fps.
+- If the game closes instantly, check the watchdog numbers (`-MaxGB`, `-MinFreeGB`)
+  and the page file before blaming the runtime.
