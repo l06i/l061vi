@@ -182,7 +182,7 @@ if ($UnlockTitleThreads) { $env:VICTORY_TITLE_AFFINITY = '0' }
 Say "== plan =="
 Say ("  output {0}, render scale {1}, upscaler {2}" -f $Output, $(if ($RenderScale) { $RenderScale } else { 'title 2/3' }), $settings.UPSCALER)
 Say ("  texture pool on, L0 overflow cap {0} MB, residency{1}" -f $l0MaxMB, $(if ($limitedResidency) { ' (limited: RAM <= 32 GB)' } else { '' }))
-Say ("  CPU threads: {0}" -f $(if ($useCpuProfile) { 'VICTORY_CPU_PROFILE=1 (runtime scales thin/land/map/wide/under/view/dstorage to your core count)' } else { "THIN_THREADS=$($settings.THIN_THREADS) LAND_THREADS=$($settings.LAND_THREADS) MAP_THREADS=$(if ($settings.ContainsKey('MAP_THREADS')) { $settings.MAP_THREADS } else { 'adaptive' })" ))
+Say ("  CPU threads: {0}" -f $(if ($useCpuProfile) { 'VICTORY_CPU_PROFILE=1 (runtime scales thin/land/map/wide/under/view/dstorage to your core count)' } else { "THIN_THREADS=$($settings.THIN_THREADS) LAND_THREADS=$($settings.LAND_THREADS) MAP_THREADS=$(if ($settings.ContainsKey('MAP_THREADS')) { $settings.MAP_THREADS } else { 'adaptive' })" } ))
 Say ("  TITLE_HIGHEST=-1 (anti priority-inversion){0}{1}" -f $(if ($settings.ContainsKey('PLACE_APART')) { ', PLACE_APART=1 (hybrid)' } else { '' }), $(if ($UnlockTitleThreads) { ', TITLE_AFFINITY=0 (title threads UNPINNED - A/B it)' } else { '' }))
 Say ("  audio off, sun shadows off, quality cuts on (switches: -Sound -SunShadow -KeepQuality)")
 Say ("  memory watchdog: close game above {0} GB private, below {1} GB free RAM" -f $MaxGB, $MinFreeGB)
