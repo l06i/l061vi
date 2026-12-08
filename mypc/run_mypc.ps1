@@ -39,7 +39,8 @@ param(
     [int]$Fg = 0,                  # 2 or 3: frame generation on a second GPU (iGPU)
     [switch]$NoMenu,               # do not start the mod menu (Numpad 0 shows it)
     [double]$MaxGB = -1,           # -1 = auto from RAM; game is closed above this private memory
-    [double]$MinFreeGB = -1,       # -1 = auto: 0.75 below 16 GB RAM, else 1.5; watchdog closes under this free RAM
+    [double]$MinFreeGB = -1,       # -1 = auto: 0.3 below 16 GB RAM, else 1.5; watchdog closes under this free RAM
+    [switch]$NoWatchdog,           # disable the memory watchdog entirely
     [switch]$NoHybridPinning,      # never set VICTORY_PLACE_APART (hybrid CPUs)
     [switch]$UnlockTitleThreads,   # VICTORY_TITLE_AFFINITY=0: let the title's threads off the console's
                                    # 8-core affinity mask and float over every logical core (A/B it)
@@ -156,7 +157,7 @@ if ($MaxGB -lt 0) {
 if ($MinFreeGB -lt 0) {
     # Below 16 GB RAM the free-RAM floor must be low or the watchdog kills the game
     # the moment Windows fills physical memory (the page file keeps it alive, slowly).
-    $MinFreeGB = if ($ramGB -lt 16) { 0.75 } else { 1.5 }
+    $MinFreeGB = if ($ramGB -lt 16) { 0.3 } else { 1.5 }
 }
 $limitedResidency = ($ramGB -le 32)
 
@@ -403,14 +404,22 @@ if (-not $NoMenu) {
 }
 
 $watch = $null
-if (-not $DryRun) {
+if (-not $DryRun -and -not $NoWatchdog) {
     # memory watchdog: a run can take 20 GB and more
     $watch = Start-Job -ArgumentList $MaxGB, $MinFreeGB -ScriptBlock {
         param($maxGB, $minFreeGB)
         Start-Sleep 5
         while ($p = Get-Process victory -ErrorAction SilentlyContinue | Select-Object -First 1) {
             $free = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB
-            if ($p.PrivateMemorySize64 / 1GB -gt $maxGB -or $free -lt $minFreeGB) { Stop-Process -Id $p.Id -Force; return 'closed by the memory watchdog' }
+            $priv = $p.PrivateMemorySize64 / 1GB
+            if ($maxGB -gt 0 -and $priv -gt $maxGB) {
+                Stop-Process -Id $p.Id -Force
+                return ("closed by the memory watchdog: game used {0:N1} GB private memory (limit: {1} GB)" -f $priv, $maxGB)
+            }
+            if ($minFreeGB -gt 0 -and $free -lt $minFreeGB) {
+                Stop-Process -Id $p.Id -Force
+                return ("closed by the memory watchdog: free RAM dropped to {0:N2} GB (floor: {1} GB). Close background apps or pass -MinFreeGB 0.1 / -NoWatchdog" -f $free, $minFreeGB)
+            }
             Start-Sleep 2
         }
     }
