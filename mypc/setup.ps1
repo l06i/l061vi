@@ -107,7 +107,7 @@ if (-not $NoFirewall) {
     } else {
         $gameExe = Join-Path $GameDir 'game_scarlett_master.exe'
         if (-not (Test-Path $gameExe)) {
-            Warn "no $gameExe: skipping the firewall rule"
+            Warn "no $gameExe - skipping the firewall rule"
         } else {
             Remove-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue
             New-NetFirewallRule -DisplayName $ruleName -Direction Outbound -Program $gameExe -Action Block -Profile Any -Enabled True | Out-Null
