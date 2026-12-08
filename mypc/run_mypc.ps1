@@ -198,6 +198,7 @@ if ($RenderScale) { $settings.RENDER_SCALE = $RenderScale }
 # Profile overrides on top of everything auto-picked (keys are knob names, no prefix).
 $profileKeys = @()
 if ($Profile) {
+    if (Test-Path $Profile -PathType Container) { throw "-Profile '$Profile' is a directory - pass the .json file (e.g. mypc\profiles\rx570-4gb.json)" }
     if (-not (Test-Path $Profile)) { throw "no profile file: $Profile" }
     $prof = Get-Content $Profile -Raw | ConvertFrom-Json
     if ($prof.notes) { Say ("  profile notes: {0}" -f $prof.notes) }
