@@ -50,7 +50,7 @@ if ($GameDir) {
     Warn 'no -GameDir given (game and firewall checks skipped)'
 }
 
-$exe = Join-Path "$PSScriptRoot\..\target\release\victory.exe"
+$exe = "$PSScriptRoot\..\target\release\victory.exe"
 if (Test-Path $exe) {
     Ok 'victory.exe is built'
     $exeDir = Split-Path -Parent $exe

@@ -327,7 +327,7 @@ $env:VICTORY_PATCH = $patch -join ','
 $state = Join-Path $env:LOCALAPPDATA 'victory-rx580'
 New-Item -ItemType Directory -Force $state | Out-Null
 $skipFile = Join-Path $state 'skip.txt'
-$skipDir = Join-Path "$PSScriptRoot\..\rx580\skip"
+$skipDir = "$PSScriptRoot\..\rx580\skip"
 $first = foreach ($k in 'bvhskin', 'sptrace', 'sprays', 'spfilter', 'spinject', 'killfx') { '%0'; Get-Content (Join-Path $skipDir "skip_$k.txt") }
 $lines = $null
 if ($SkipPreset) {
@@ -398,7 +398,7 @@ if ($FpsLog) {
 # ------------------------------------------------------------------- launch --
 
 if (-not $NoMenu) {
-    $menu = Join-Path "$PSScriptRoot\..\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe"
+    $menu = "$PSScriptRoot\..\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe"
     if (Test-Path $menu) { Start-Process $menu } else { "no mod menu: dotnet build rx580\modmenu -c Release (.NET 8 SDK)" }
 }
 
