@@ -50,12 +50,14 @@ jobs:
           Copy-Item "target\release\victory.exe" (Join-Path $stage "target\release\")
           @'
           Old Wolf mypc build - Windows x64, built by GitHub Actions.
-
-          This is the fork with the mypc tools (see mypc\OPTIMIZATIONS.md):
-          adaptive launcher (mypc\run_mypc.ps1), 480p output mode (854x480),
-          fps telemetry (-FpsLog + summarize.ps1), NPC rendering toggle
-          (-Npcs off), skip presets (-SkipPreset), profiles, setup.ps1
-          (page file + crash-reporter firewall block), save_guard.ps1.
+          Based on Old Wolf v0.3.5 with mypc enhancements:
+          - Upstream v0.3.5: mesh draws as vertex shaders (+20% FPS on RX 400/500),
+            no world freezes on compute pipelines, sound decoder on its own thread,
+            4 GB VRAM guard, new BOOST mod menu settings.
+          - mypc additions: adaptive launcher (mypc\run_mypc.ps1), fps telemetry
+            (-FpsLog + summarize.ps1), NPC rendering toggle (-Npcs off),
+            skip presets (-SkipPreset), profiles, setup.ps1 (page file +
+            crash-reporter firewall block), save_guard.ps1.
 
           Setup after unzipping (e.g. to C:\Games\OldWolfMypc):
             1. .NET 8 Desktop Runtime for the mod menu (modmenu.exe is included).
@@ -99,20 +101,21 @@ jobs:
         run: |
           $notes = @"
           Automated Windows x64 build of commit ${{ github.sha }}.
+          Based on Old Wolf v0.3.5 with mypc performance tuning:
 
-          **What this adds over vanilla Old Wolf** (all documented in mypc/OPTIMIZATIONS.md):
-          - ``mypc/run_mypc.ps1``: detects GPU/VRAM, CPU (cores, hybrid), RAM and page file and
-            picks the matching VICTORY_* settings; -DryRun shows the plan; -UnlockTitleThreads;
-            VICTORY_CPU_PROFILE=1 thread scaling on many-core CPUs
-          - **854x480 output** (true 480p window; experimental - not in the title's mode list)
+          **What's inside:**
+          - **Old Wolf v0.3.5 Runtime**: Mesh draws as vertex shaders (+20% FPS on RX 400/500 Polaris),
+            no world freezes on compute pipelines (50ms max wait), sound decoder on its own thread,
+            4 GB VRAM guard, highway hang fix.
+          - ``mypc/run_mypc.ps1``: hardware-adaptive launcher; automatic 720p scaling; -UnlockTitleThreads;
+            memory watchdog protection (-NoWatchdog, -MinFreeGB 0); v0.3.5 performance flags enabled.
+          - **Profiles**: profiles/rx570-4gb.json tuned for ultimate performance on RX 570 4 GB / Xeon.
           - **FPS telemetry**: -FpsLog writes JSONL (~4 lines/s), summarize.ps1 prints
-            median/p95 and A/B-diffs two runs
-          - **NPC toggle**: -Npcs off skips pedestrian rendering (hashes captured per-run,
-            see mypc/skip/skip_npcs.txt)
-          - **Skip presets**: -SkipPreset conservative/balanced/aggressive; -ResetSkips
-          - **Profiles**: -Profile JSON (ships with profiles/rx570-4gb.json)
-          - **setup.ps1**: checks + page file + outbound firewall block for the crash reporter
-          - **save_guard.ps1**: periodic save snapshots (the port can hard-freeze)
+            median/p95 and A/B-diffs two runs.
+          - **NPC toggle**: -Npcs off skips pedestrian rendering.
+          - **Skip presets**: -SkipPreset conservative/balanced/aggressive; -ResetSkips.
+          - **setup.ps1**: checks + page file + outbound firewall block for the crash reporter.
+          - **save_guard.ps1**: periodic save snapshots (the port can hard-freeze).
 
           No game files are included. Requires your own copy of the Xbox Series game.
           See INSTALL.txt inside the zip.

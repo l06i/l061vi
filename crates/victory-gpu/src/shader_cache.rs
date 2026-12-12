@@ -400,6 +400,21 @@ fn build() -> [u8; 32] {
     for value in host_cfg {
         hash.update(&value.to_le_bytes());
     }
+    // Distinct key for the capped NVIDIA ABI (by Taliban); never reuse an old
+    // translation, and never perturb uncapped / AMD cache keys.
+    if let Some((first, null)) = victory_shader::emit::nvidia_title_guard() {
+        hash.update(b"NV_DIRECT_TITLE_GUARD_V2");
+        hash.update(&first.to_le_bytes());
+        hash.update(&null.to_le_bytes());
+        if victory_shader::emit::nvidia_guard_all_direct() {
+            hash.update(b"NV_GUARD_ALL_DIRECT_V1");
+        }
+    }
+    // Distinct key only for hosts without Int64ShaderOps (e.g. Pascal) or
+    // explicit `VICTORY_EMULATE_INT64=1`; never perturbs AMD or Turing+ caches.
+    if !victory_shader::emit::host_int64() {
+        hash.update(b"NO_INT64_V1");
+    }
     // Invalidate pre-fix wave32 compute & emulated-mesh translations on
     // WaveLaneCountMax=32 hosts (NVIDIA) without touching AMD (`host_cfg[0] == 64`)
     // cache keys or versions. `WAVE32_MS_V2` is mixed only when `emulate_mesh`
@@ -494,10 +509,22 @@ pub(crate) fn translation() -> [u8; 32] {
 /// shaders whose `DB_SHADER_CONTROL` bit 12 triggers `ForceEarlyDepthStencil`.
 fn key_for(container: &[u8]) -> [u8; 32] {
     let base = build();
-    if victory_shader::emit::early_depth_affected(container) {
+    let base = if victory_shader::emit::early_depth_affected(container) {
         let mut h = blake3::Hasher::new();
         h.update(&base);
         h.update(b"VICTORY_EARLY_DEPTH=1");
+        *h.finalize().as_bytes()
+    } else {
+        base
+    };
+    // `VICTORY_EMU_VS_CULL=1` / `VICTORY_EMU_INDEXED=1`: only mesh shaders'
+    // translations change.
+    if let Some(tag) = victory_shader::emit::mesh_emu_tag()
+        && victory_shader::emit::emu_vs_cull_affected(container)
+    {
+        let mut h = blake3::Hasher::new();
+        h.update(&base);
+        h.update(tag);
         *h.finalize().as_bytes()
     } else {
         base
@@ -808,7 +835,8 @@ fn encode(s: &HostShader, source: &str) -> Vec<u8> {
     }
     match &s.mesh_emulation {
         Some(emu) => {
-            word(&mut out, 1);
+            // 3: mesh as vertex shader, 2: an indexed emulation (`VICTORY_EMU_INDEXED`), else 1 as before.
+            word(&mut out, if emu.vs_mesh { 3 } else if emu.indexed { 2 } else { 1 });
             word(&mut out, emu.vs_dxil.len() as u32);
             out.extend(&emu.vs_dxil);
             word(&mut out, emu.max_vertices);
@@ -889,11 +917,13 @@ fn decode(bytes: &[u8]) -> Option<(HostShader, Vec<u8>)> {
     }
     let mesh_emulation = match r.word()? {
         0 => None,
-        1 => Some(MeshEmulation {
+        tag @ 1..=3 => Some(MeshEmulation {
             vs_dxil: r.list()?,
             max_vertices: r.word()?,
             max_primitives: r.word()?,
             group_stride_bytes: r.word()?,
+            indexed: tag >= 2,
+            vs_mesh: tag == 3,
         }),
         _ => return None,
     };
@@ -1012,7 +1042,14 @@ mod tests {
             max_vertices: 64,
             max_primitives: 84,
             group_stride_bytes: 4096,
+            indexed: false,
+            vs_mesh: false,
         });
+        let emu_bytes = encode(&emu_shader, "made by");
+        assert_eq!(decode(&emu_bytes), Some((emu_shader.clone(), b"made by".to_vec())));
+        if let Some(e) = emu_shader.mesh_emulation.as_mut() {
+            e.indexed = true;
+        }
         let emu_bytes = encode(&emu_shader, "made by");
         assert_eq!(decode(&emu_bytes), Some((emu_shader, b"made by".to_vec())));
     }

@@ -106,6 +106,11 @@ pub fn run(
     }
     // A title that relaunched itself: the old process must be gone first.
     victory_hle::modules::lifecycle::wait_for_previous();
+    if execute && std::env::var_os("VICTORY_LOW_GUARDS").is_some_and(|v| v == "1") {
+        // `VICTORY_LOW_GUARDS=1`: keep the title's low 32-bit address space available before the host
+        // loads the image, creates the GPU device, and opens shader caches.
+        victory_hle::modules::xmem::low_guards::install();
+    }
     let cfg = victory_core::Config::load()?;
     let fsr = fsr_4k::FsrPreset::requested()?;
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
@@ -117,6 +122,7 @@ pub fn run(
         Some(build) => println!("build          {} ({hash})", build.label),
         None => println!("build          unknown ({hash})"),
     }
+    crate::audio_mix::apply(&mut prepared, &hash);
 
     let images = cfg.cache_subdir("images")?;
     victory_hle::modules::d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?);

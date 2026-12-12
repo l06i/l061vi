@@ -252,7 +252,11 @@ impl Recording {
             let pp_cpu = crate::prep_parts::thread_cpu_start();
             let pp_sub_before = crate::prep_parts::rec_sub_ticks();
             let _in_rec = crate::prep_parts::enter_rec();
+            // Buffer dynamic slot reference updates per chunk (`VICTORY_KEEP_REF_LOCAL=1`,
+            // from larpxiaohu/victory-xiaohu v2.2 (b4a59d300), GPL-3.0).
+            let _keep_ref = crate::descriptor::host::KeepRefScope::enter();
             let (calls, closed) = translate(back, &chunk, || self.abandoned.load(Acquire));
+            drop(_keep_ref);
             drop(_in_rec);
             if pp_start != 0 {
                 let pp_now = crate::prep_parts::start();
@@ -599,17 +603,27 @@ extern "system" fn barrier_groups(this: This, count: u32, groups: *const u8) {
         return;
     }
     #[cfg(windows)]
-    let need = if super::precise_barriers() {
-        super::barrier_groups_need_uav(count, groups) as u64
-    } else {
-        super::BarrierNeed::WarOrUnknown as u64
-    };
+    {
+        if let Some((buf, len, had_buf)) = super::extract_texture_barriers(count, groups) {
+            let mut words = [0u64; 65];
+            let tag = if had_buf { 4u64 } else { 3u64 };
+            words[0] = u64::from(count) | (tag << 32);
+            words[1..1 + len].copy_from_slice(&buf[..len]);
+            front(this).put(BARRIER_GROUPS, &words[..1 + len]);
+            return;
+        }
+        let need = if super::precise_barriers() {
+            super::barrier_groups_need_uav(count, groups) as u64
+        } else {
+            super::BarrierNeed::WarOrUnknown as u64
+        };
+        front(this).put(BARRIER_GROUPS, &[u64::from(count) | (need << 32)]);
+    }
     #[cfg(not(windows))]
-    let need = {
+    {
         let _ = groups;
-        2u64
-    };
-    front(this).put(BARRIER_GROUPS, &[u64::from(count) | (need << 32)]);
+        front(this).put(BARRIER_GROUPS, &[u64::from(count) | (2u64 << 32)]);
+    }
 }
 extern "system" fn viewports(this: This, count: u32, items: *const D3D12_VIEWPORT) {
     let count = if items.is_null() { 0 } else { count };
@@ -801,12 +815,13 @@ fn translate(list: This, stream: &[u64], left: impl Fn() -> bool) -> (u64, bool)
                 let _pp = crate::prep_parts::Scope::state_sub(crate::prep_parts::Part::RecBarriers);
                 #[cfg(windows)]
                 {
-                    let need = match w[0] >> 32 {
-                        0 => super::BarrierNeed::None,
-                        1 => super::BarrierNeed::RawOrWaw,
-                        _ => super::BarrierNeed::WarOrUnknown,
-                    };
-                    super::barrier_groups_with_need(list, w[0] as u32, need);
+                    match w[0] >> 32 {
+                        3 => super::barrier_groups_textures(list, &w[1..], false),
+                        4 => super::barrier_groups_textures(list, &w[1..], true),
+                        0 => super::barrier_groups_with_need(list, w[0] as u32, super::BarrierNeed::None),
+                        1 => super::barrier_groups_with_need(list, w[0] as u32, super::BarrierNeed::RawOrWaw),
+                        _ => super::barrier_groups_with_need(list, w[0] as u32, super::BarrierNeed::WarOrUnknown),
+                    }
                 }
                 #[cfg(not(windows))]
                 super::barrier_groups(list, w[0] as u32, std::ptr::null());

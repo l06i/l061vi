@@ -364,11 +364,65 @@ impl Files {
             0 => None,
             n => self.others[this_thread() % n].get_or_init(|| reopen(&self.first, flags)).as_ref(),
         };
-        match (other, self.io) {
+        let start = std::time::Instant::now();
+        let read = match (other, self.io) {
             (Some(file), Io::Overlapped) => read_overlapped(file, out, offset),
             (Some(file), Io::Direct) => read_direct(file, out, offset),
             (file, _) => file.unwrap_or(&self.first).seek_read(out, offset),
+        };
+        io_stats::note(start, read.as_ref().map_or(0, |n| *n), self.io);
+        read
+    }
+}
+
+/// Disk read counters, one log line every 5 s while the game reads (12-05, v0.3.1): players with the game on
+/// a hard disk see the ground missing and 10+ minute loads, and no log said how fast the disk really was.
+mod io_stats {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::sync::{LazyLock, Mutex};
+    use std::time::{Duration, Instant};
+
+    static READS: AtomicU64 = AtomicU64::new(0);
+    static BYTES: AtomicU64 = AtomicU64::new(0);
+    static NANOS: AtomicU64 = AtomicU64::new(0);
+    static LONGEST: AtomicU64 = AtomicU64::new(0);
+    static SINCE: LazyLock<Mutex<Instant>> = LazyLock::new(|| Mutex::new(Instant::now()));
+    const EVERY: Duration = Duration::from_secs(5);
+
+    pub(super) fn note(start: Instant, bytes: usize, io: super::Io) {
+        let nanos = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        READS.fetch_add(1, Relaxed);
+        BYTES.fetch_add(bytes as u64, Relaxed);
+        NANOS.fetch_add(nanos, Relaxed);
+        LONGEST.fetch_max(nanos, Relaxed);
+        // The reader that finds 5 s gone writes the line; the others never wait for it.
+        let Ok(mut since) = SINCE.try_lock() else { return };
+        let span = since.elapsed();
+        if span < EVERY {
+            return;
         }
+        *since = Instant::now();
+        drop(since);
+        let reads = READS.swap(0, Relaxed);
+        let bytes = BYTES.swap(0, Relaxed) as f64;
+        let busy = NANOS.swap(0, Relaxed) as f64;
+        let longest = LONGEST.swap(0, Relaxed) as f64;
+        if reads == 0 {
+            return;
+        }
+        let secs = span.as_secs_f64();
+        tracing::info!(
+            "disk reads (VICTORY_DSTORAGE_IO={io:?}, {} readers): {:.1} MB/s, {:.0} reads a second of {:.0} KB \
+             on average, {:.2} ms a read on average (longest {:.1} ms); the readers spent {:.0} % of the time \
+             reading (summed, over 100 % = side by side)",
+            super::worker_count(),
+            bytes / secs / 1e6,
+            reads as f64 / secs,
+            bytes / reads as f64 / 1024.0,
+            busy / reads as f64 / 1e6,
+            longest / 1e6,
+            busy / 1e9 / secs * 100.0,
+        );
     }
 }
 
@@ -789,6 +843,8 @@ pub(crate) mod stream_log {
 
 /// A worker: runs the next read of the most deserving queue.
 fn work(scheduler: &'static Scheduler) {
+    // This worker's priority as `@stream_low` says (12-04 hitches).
+    let mut priority = None;
     let mut lanes = scheduler.lock();
     loop {
         let Some(job) = lanes.start() else {
@@ -796,6 +852,10 @@ fn work(scheduler: &'static Scheduler) {
             continue;
         };
         drop(lanes);
+        #[cfg(windows)]
+        victory_gpu::stream_priority(&mut priority);
+        #[cfg(not(windows))]
+        let _ = &mut priority;
         let started = std::time::Instant::now();
         let traced = Traced::start(&job);
         let reading = victory_gpu::timeline::span("streaming: a request");
@@ -1554,6 +1614,65 @@ static READING: AtomicU64 = AtomicU64::new(0);
 /// How often a read the host refuses is tried again (about 0.25 s in all).
 const READ_RETRIES: u32 = 8;
 
+/// Limits concurrent archive reads independently of the workers that decode
+/// them (live `@dstorage_file_reads=0|1`, startup count from
+/// `VICTORY_DSTORAGE_FILE_READS=<1..=64>`, default 1 when toggled ON live,
+/// default OFF unless env is set to `1..=64`). Keeps the unlimited read path
+/// intact whenever disabled.
+/// CREDITS: iceboerg00/larp-amd PR #323 (PotatoOfDoom, commit 40a2ad9, GPL-3).
+struct FileReadLimit {
+    available: Mutex<usize>,
+    ready: Condvar,
+}
+
+impl FileReadLimit {
+    fn acquire(&self) -> FileReadPermit<'_> {
+        let available = self.available.lock().unwrap_or_else(|e| e.into_inner());
+        let mut available = self
+            .ready
+            .wait_while(available, |n| *n == 0)
+            .unwrap_or_else(|e| e.into_inner());
+        *available -= 1;
+        FileReadPermit(self)
+    }
+}
+
+struct FileReadPermit<'a>(&'a FileReadLimit);
+
+impl Drop for FileReadPermit<'_> {
+    fn drop(&mut self) {
+        *self.0.available.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        self.0.ready.notify_one();
+    }
+}
+
+fn file_read_limit() -> Option<&'static FileReadLimit> {
+    #[cfg(windows)]
+    if !victory_gpu::dstorage_file_reads_on() {
+        return None;
+    }
+    #[cfg(not(windows))]
+    {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        static LIMIT: OnceLock<FileReadLimit> = OnceLock::new();
+        Some(LIMIT.get_or_init(|| {
+            let reads = std::env::var("VICTORY_DSTORAGE_FILE_READS")
+                .ok()
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .filter(|n| (1..=64).contains(n))
+                .unwrap_or(1);
+            tracing::info!(reads, "dstorage: concurrent archive reads limited (@dstorage_file_reads)");
+            FileReadLimit {
+                available: Mutex::new(reads),
+                ready: Condvar::new(),
+            }
+        }))
+    }
+}
+
 /// Fills `out` (the source size) from the request's file or memory.
 fn read_into(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
     if request.options & MEMORY_SOURCE != 0 {
@@ -1561,6 +1680,7 @@ fn read_into(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
         out.copy_from_slice(unsafe { std::slice::from_raw_parts(request.source.cast(), out.len()) });
         return Ok(());
     }
+    let _permit = file_read_limit().map(FileReadLimit::acquire);
     // SAFETY: a file object we created; the title keeps it open.
     let files = &unsafe { &*request.source.cast::<Instance<File>>() }
         .state

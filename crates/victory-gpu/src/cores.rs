@@ -100,6 +100,127 @@ pub(crate) fn live_updated() {
     if LAST_LIVE_PLACE.swap(bits, Relaxed) != bits {
         place_again();
     }
+    title_highest_again();
+    title_low_again();
+}
+
+/// The title's threads that asked for "idle" or "lowest" (run below normal by
+/// `title_priority`): a handle of ours to each and the priority given then.
+/// 12-10: they stood Ready 40-93 % of the time with all 6 cores busy, and
+/// sound broke up during loads (a streaming thread among them is suspected).
+static TITLE_LOW_THREADS: std::sync::Mutex<Vec<(usize, i32)>> = std::sync::Mutex::new(Vec::new());
+/// The live `@title_low` last applied, plus 10 (`0`: none).
+static TITLE_LOW_APPLIED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The priority a title thread that asks for "idle" or "lowest" runs at now,
+/// given the one it would have at start: the live `@title_low` if set.
+pub fn title_low_now(given: i32) -> i32 {
+    crate::switch::live_title_low().unwrap_or(given)
+}
+
+/// Keeps title thread `thread`, which asked for "idle" or "lowest" and was
+/// given `given`, for `@title_low`.
+pub fn title_low_thread(thread: usize, given: i32) {
+    use windows_sys::Win32::Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let mut own = std::ptr::null_mut();
+    // SAFETY: as in `title_highest_thread`.
+    let ok = unsafe {
+        DuplicateHandle(GetCurrentProcess(), thread as _, GetCurrentProcess(), &mut own, 0, 0, DUPLICATE_SAME_ACCESS)
+    };
+    if ok != 0 {
+        TITLE_LOW_THREADS.lock().unwrap_or_else(|e| e.into_inner()).push((own as usize, given));
+    }
+}
+
+/// Applies a changed `@title_low` to the title's low threads (or gives each
+/// its start priority back when it was taken out).
+fn title_low_again() {
+    use std::sync::atomic::Ordering::Relaxed;
+    use windows_sys::Win32::System::Threading::SetThreadPriority;
+    let live = crate::switch::live_title_low();
+    let code = live.map_or(0, |n| (n + 10) as usize);
+    if TITLE_LOW_APPLIED.swap(code, Relaxed) == code {
+        return;
+    }
+    let threads = TITLE_LOW_THREADS.lock().unwrap_or_else(|e| e.into_inner());
+    for &(handle, given) in threads.iter() {
+        // SAFETY: as in `title_highest_again`.
+        unsafe { SetThreadPriority(handle as _, live.unwrap_or(given)) };
+    }
+    tracing::info!(threads = threads.len(), priority = ?live, "live @title_low applied to the title's idle/lowest threads (none: their start priority)");
+}
+
+/// The title's threads that asked for "highest" priority: a handle of ours
+/// to each and the priority it was given then (12-04 hitches: they run
+/// below normal by `VICTORY_TITLE_HIGHEST=-1`, and a frame waited up to
+/// 200 ms for one of them to get a processor back from threads of ours).
+static TITLE_HIGHEST_THREADS: std::sync::Mutex<Vec<(usize, i32)>> = std::sync::Mutex::new(Vec::new());
+/// The live `@title_highest` last applied, plus 10 (`0`: none).
+static TITLE_HIGHEST_APPLIED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The priority a title thread that asks for "highest" runs at now, given the
+/// one it would have at start (`given`): the live `@title_highest` if set.
+pub fn title_highest_now(given: i32) -> i32 {
+    crate::switch::live_title_highest().unwrap_or(given)
+}
+
+/// Keeps title thread `thread` (a handle the caller passed to
+/// `SetThreadPriority`, a pseudo handle for the calling thread allowed),
+/// which asked for "highest" and was given `given`, for `@title_highest`.
+pub fn title_highest_thread(thread: usize, given: i32) {
+    use windows_sys::Win32::Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let mut own = std::ptr::null_mut();
+    // SAFETY: a thread handle of this process (or the current thread's pseudo
+    // handle, which becomes a real handle to the calling thread).
+    let ok = unsafe {
+        DuplicateHandle(GetCurrentProcess(), thread as _, GetCurrentProcess(), &mut own, 0, 0, DUPLICATE_SAME_ACCESS)
+    };
+    if ok != 0 {
+        TITLE_HIGHEST_THREADS.lock().unwrap_or_else(|e| e.into_inner()).push((own as usize, given));
+    }
+}
+
+/// Applies a changed `@title_highest` to the title's "highest" threads (or
+/// gives each its start priority back when it was taken out).
+fn title_highest_again() {
+    use std::sync::atomic::Ordering::Relaxed;
+    use windows_sys::Win32::System::Threading::SetThreadPriority;
+    let live = crate::switch::live_title_highest();
+    let code = live.map_or(0, |n| (n + 10) as usize);
+    if TITLE_HIGHEST_APPLIED.swap(code, Relaxed) == code {
+        return;
+    }
+    let threads = TITLE_HIGHEST_THREADS.lock().unwrap_or_else(|e| e.into_inner());
+    for &(handle, given) in threads.iter() {
+        // SAFETY: a thread handle of ours (a thread that ended keeps its
+        // handle valid; the call then changes nothing that runs).
+        unsafe { SetThreadPriority(handle as _, live.unwrap_or(given)) };
+    }
+    tracing::info!(threads = threads.len(), priority = ?live, "live @title_highest applied to the title's highest threads (none: their start priority)");
+}
+
+/// Whether our streaming (DirectStorage) workers run below normal, level with
+/// the title's job threads (`VICTORY_STREAM_LOW=1` or live `@stream_low=1`).
+fn stream_low() -> bool {
+    crate::live_off!(crate::switch::LiveFlag::StreamLow, "VICTORY_STREAM_LOW")
+}
+
+/// For a streaming worker, before each request: its priority as
+/// [`stream_low`] says (set when that changes; `applied` is the worker's own).
+pub fn stream_priority(applied: &mut Option<bool>) {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL,
+    };
+    let low = stream_low();
+    if *applied == Some(low) {
+        return;
+    }
+    let priority = if low { THREAD_PRIORITY_BELOW_NORMAL } else { THREAD_PRIORITY_NORMAL };
+    // SAFETY: the current thread's own priority.
+    unsafe { SetThreadPriority(GetCurrentThread(), priority) };
+    *applied = Some(low);
 }
 
 /// The bytes of the last-level cache each processor set of group 0 shares,
@@ -357,10 +478,65 @@ fn place_again() {
     );
 }
 
+/// The priority of the threads a frame waits for (`VICTORY_CRIT_PRIORITY`,
+/// default 2 = `THREAD_PRIORITY_HIGHEST`; 0: off, the old priorities).
+///
+/// 12-07 (RX 580 + i5-9600K, 6 cores, no SMT): the title runs seven threads
+/// at time critical and dozens at normal; our list/submit/heap-sync/records/
+/// views threads at normal waited 55-80 ms a frame just for a free core.
+/// Raised from outside to highest: that wait 55 -> 13 ms, preparing
+/// 48.5 -> 36 ms, the submit thread's work 59 -> 45.5 ms, nothing heard or
+/// seen go wrong (the title's time-critical threads still come first).
+///
+/// 12-08: back to default OFF (0). Together with the raised helpers
+/// ([`helpers_raised`]) it starved the title's own normal threads: all leaves
+/// and clothing patterns vanished for ~0.5 s every few seconds and trees swayed
+/// in jerks (source bisect of the 12-07 changes, RX 580 + i5-9600K 6c/6t: with
+/// both off the vanish is gone). `VICTORY_CRIT_PRIORITY=2` turns it back on.
+fn critical_priority() -> i32 {
+    static P: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+    *P.get_or_init(|| {
+        std::env::var("VICTORY_CRIT_PRIORITY").ok().and_then(|v| v.trim().parse::<i32>().ok()).unwrap_or(0).clamp(0, 2)
+    })
+}
+
+/// Whether the calling thread is one the frame waits for (by its name).
+fn critical_thread() -> bool {
+    std::thread::current().name().is_some_and(|n| {
+        n.starts_with("victory-submit")
+            || n.starts_with("victory-heap-sync")
+            || n.starts_with("victory-records")
+            || n.starts_with("victory-views")
+            || n.starts_with("victory-list")
+    })
+}
+
+/// Raises the calling thread to [`critical_priority`] when it is a
+/// [`critical_thread`]; `base` is the priority it would have otherwise.
+fn critical_or(base: i32) -> i32 {
+    let p = critical_priority();
+    if p > base && critical_thread() { p } else { base }
+}
+
+fn raise_if_critical() {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadPriority, SetThreadPriority};
+    // SAFETY: the current thread's own priority.
+    unsafe {
+        let now = GetThreadPriority(GetCurrentThread());
+        let want = critical_or(now);
+        if want != now {
+            SetThreadPriority(GetCurrentThread(), want);
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| tracing::info!(priority = want, "threads the frame waits for run above the title's normal threads (VICTORY_CRIT_PRIORITY=0: off)"));
+        }
+    }
+}
+
 fn ask(what: &str, from: u32) {
     use windows_sys::Win32::System::Threading::{
         GetCurrentThreadId, OpenThread, THREAD_SET_LIMITED_INFORMATION,
     };
+    raise_if_critical();
     // Always register `victory-list` and `victory-submit` so live `@place_apart` /
     // `@place_lane` can place them even on homogeneous CPUs or stage < 3.
     let register_for_place = what == "victory-list" || what == "victory-submit";
@@ -409,7 +585,16 @@ fn ask(what: &str, from: u32) {
 
 /// Whether submit-lane helper threads (`victory-wide`, `land` pools,
 /// `victory-heap-sync`, `victory-aside`) run at `THREAD_PRIORITY_ABOVE_NORMAL`
-/// (`VICTORY_HELPER_PRIORITY=1` or live `@helper_priority=1`; default OFF).
+/// (`VICTORY_HELPER_PRIORITY=0` or live `@helper_priority=0`: normal).
+///
+/// Default ON since 12-07 (run 025946, live A/B with `VICTORY_CRIT_PRIORITY=2`
+/// on): with the list threads at highest these no longer push them aside
+/// (the 12-02 meshEmu +12 ms), and lists stopped waiting for the aside heap
+/// pass at a busy CPU: closeWait 40.7 -> 22.5 ms, submit thread 37 -> 29 ms,
+/// preparing 31 -> 26 ms, command translation 143 -> 125 ms.
+///
+/// 12-08: back to default OFF (as before 12-07), see [`critical_priority`]:
+/// the raised threads starved the title's own threads (vegetation vanish).
 fn helpers_raised() -> bool {
     crate::live_off!(crate::switch::LiveFlag::HelperPriority, "VICTORY_HELPER_PRIORITY")
 }
@@ -435,7 +620,7 @@ impl Priority {
         if self.applied == Some(on) {
             return;
         }
-        let priority = if on { THREAD_PRIORITY_ABOVE_NORMAL } else { THREAD_PRIORITY_NORMAL };
+        let priority = critical_or(if on { THREAD_PRIORITY_ABOVE_NORMAL } else { THREAD_PRIORITY_NORMAL });
         // SAFETY: current thread handle.
         unsafe { SetThreadPriority(GetCurrentThread(), priority) };
         self.applied = Some(on);
@@ -532,14 +717,20 @@ impl CpuProfile {
 }
 
 /// Returns the active [`CpuProfile`] when `VICTORY_CPU_PROFILE=1` is set, or
-/// `None` (stock defaults unchanged) when unset/0.
+/// automatically on `<= 4` logical-CPU machines (e.g. 4c/4t i5-4570) unless
+/// `VICTORY_CPU_PROFILE=0` disables it. Leaves 6+ thread stock defaults unchanged.
 pub fn cpu_profile() -> Option<CpuProfile> {
     static PROFILE: std::sync::OnceLock<Option<CpuProfile>> = std::sync::OnceLock::new();
     *PROFILE.get_or_init(|| {
-        if !std::env::var_os("VICTORY_CPU_PROFILE").is_some_and(|v| v == "1") {
+        let cpus = std::thread::available_parallelism().map_or(6, |n| n.get());
+        let on = match std::env::var("VICTORY_CPU_PROFILE").as_deref() {
+            Ok("1") => true,
+            Ok("0") => false,
+            _ => cpus <= 4,
+        };
+        if !on {
             return None;
         }
-        let cpus = std::thread::available_parallelism().map_or(6, |n| n.get());
         let p = CpuProfile::for_cpus(cpus);
         tracing::info!(
             cpus = p.cpus,
@@ -551,7 +742,7 @@ pub fn cpu_profile() -> Option<CpuProfile> {
             view_records = p.view_records,
             view_make = p.view_make,
             dstorage = p.dstorage,
-            "CPU-count thread profile active (VICTORY_CPU_PROFILE=1)"
+            "CPU-count thread profile active (VICTORY_CPU_PROFILE)"
         );
         Some(p)
     })

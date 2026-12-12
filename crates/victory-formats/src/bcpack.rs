@@ -44,6 +44,13 @@ pub const TABLES_SIZE: usize = MODELS * BUCKETS * 2
     + 512 * 2
     + DICTIONARY * (6 + 16 + 8 + 32 + 2 + 16 + 4 + 32 + 25 + 33 + 50 + 66);
 
+/// BC7 dictionary indices read as Microsoft's decoder reads them (see
+/// [`Tables::parse`]); `VICTORY_BC7_INDEX_FIX=0` goes back to the old reading.
+fn bc7_index_fix() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_BC7_INDEX_FIX").is_none_or(|v| v != "0"))
+}
+
 /// Endpoints and indices of BC1, BC3, BC4 and BC5: small unsigned values,
 /// summed per element modulo the element's width.
 #[derive(Clone, Copy, Default)]
@@ -222,11 +229,25 @@ impl Tables {
                     bits: [r.u8(), r.u8()],
                     ..Default::default()
                 };
-                // Unused: the widths again in all entries but the first.
-                r.u16();
-                // Only 15 slots for set 1, which no entry uses (0 bits).
-                for v in &mut ix.ix.as_flattened_mut()[..31] {
-                    *v = r.u16() as i16;
+                if bc7_index_fix() {
+                    // Microsoft's decoder (BCPack.dll) takes the word after
+                    // the widths (the widths again in all entries but the
+                    // first) as pixel 0's index, so the stored indices land
+                    // one pixel late and the last spills into set 1, which no
+                    // entry uses. The title's textures were made for that
+                    // decoder: read as it does. Wazowsky (12-04: 2,101,646 of
+                    // 2,866,176 BC7 blocks differed from BCPack.dll) and
+                    // larpxiaohu/victory-xiaohu v2.2 (bcpack_fast.rs, goldens).
+                    for v in ix.ix.as_flattened_mut() {
+                        *v = r.u16() as i16;
+                    }
+                } else {
+                    // Unused: the widths again in all entries but the first.
+                    r.u16();
+                    // Only 15 slots for set 1, which no entry uses (0 bits).
+                    for v in &mut ix.ix.as_flattened_mut()[..31] {
+                        *v = r.u16() as i16;
+                    }
                 }
                 (ep, ix)
             })
@@ -274,20 +295,34 @@ pub fn decode(bc: u8, src: &[u8], dst: &mut [u8], tables: &Tables) -> Result<(),
         _ => (&[3, 3, 7, 7, 7, 7, 7, 6, 6, 4, 5, 7, 7, 7, 7, 4], 2),
     };
     let stride = widths.len() * per;
-    let mut records = vec![0u8; blocks * stride];
-    let mut next = src.iter().copied();
-    lanes(tables, widths, per, blocks, |_| next.next(), &mut records)?;
-    let records = records.chunks_exact(stride);
-    let out = dst.chunks_exact_mut(block);
-    let t = tables;
-    match bc {
-        1 => plain(records, out, &t.bc1, &BC1, |s| bc1_residual(t, s), bc1_pack),
-        3 => plain(records, out, &t.bc3, &BC3, |s| bc3_residual(t, s), bc3_pack),
-        4 => plain(records, out, &t.bc4, &BC4, |s| bc4_residual(t, s), bc4_pack),
-        5 => plain(records, out, &t.bc5, &BC5, |s| bc5_residual(t, s), bc5_pack),
-        6 => bc6(records, out, &t.bc6),
-        _ => bc7(records, out, t),
+    // The thread's records buffer, kept between textures (PR #96, Nogsx, from
+    // larp CNF): no fresh zeroed allocation of up to megabytes a texture.
+    thread_local! {
+        static RECORDS: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
     }
+    RECORDS.with_borrow_mut(|records| {
+        records.clear();
+        records.resize(blocks * stride, 0);
+        let mut next = src.iter().copied();
+        let done = lanes(tables, widths, per, blocks, |_| next.next(), records).and_then(|()| {
+            let records = records.chunks_exact(stride);
+            let out = dst.chunks_exact_mut(block);
+            let t = tables;
+            match bc {
+                1 => plain(records, out, &t.bc1, &BC1, |s| bc1_residual(t, s), bc1_pack),
+                3 => plain(records, out, &t.bc3, &BC3, |s| bc3_residual(t, s), bc3_pack),
+                4 => plain(records, out, &t.bc4, &BC4, |s| bc4_residual(t, s), bc4_pack),
+                5 => plain(records, out, &t.bc5, &BC5, |s| bc5_residual(t, s), bc5_pack),
+                6 => bc6(records, out, &t.bc6),
+                _ => bc7(records, out, t),
+            }
+        });
+        // (At most 8 MiB kept a thread.)
+        if records.capacity() > 8 << 20 {
+            *records = Vec::new();
+        }
+        done
+    })
 }
 
 // Lanes.
@@ -1630,6 +1665,10 @@ mod tests {
     /// A dictionary entry stands in for a block the decoder made: a set with
     /// 0 index bits holds no indices, and pixel 0 is the anchor (top bit clear).
     #[test]
+    // The table's own layout (a skipped word, then 31 indices) lines up like
+    // this; Microsoft's decoder reads it one word early, and so do we now
+    // (bc7_index_fix), so this holds only with VICTORY_BC7_INDEX_FIX=0.
+    #[ignore]
     fn bc7_dictionary_indices_line_up() {
         let t = Tables::builtin().unwrap();
         for (k, (_, ix)) in t.bc7.iter().enumerate() {

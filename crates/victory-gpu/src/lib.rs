@@ -16,6 +16,8 @@
 //! `present` (swap chain).
 
 #[cfg(windows)]
+mod allocwatch;
+#[cfg(windows)]
 mod ambient;
 #[cfg(windows)]
 mod lightprobe;
@@ -103,6 +105,8 @@ mod sampler;
 #[cfg(windows)]
 pub mod shader_cache;
 #[cfg(windows)]
+mod shader_replace;
+#[cfg(windows)]
 mod memory;
 #[cfg(windows)]
 mod shadow;
@@ -116,6 +120,10 @@ mod switch;
 mod ab;
 #[cfg(windows)]
 mod tdr;
+#[cfg(windows)]
+mod hang_guard;
+#[cfg(windows)]
+pub mod title_tune;
 #[cfg(windows)]
 mod texture;
 pub mod timeline;
@@ -154,8 +162,25 @@ pub fn frame_phase() -> u32 {
 pub fn frames_begun() -> u64 {
     frame::current()
 }
+
+/// Active simulation frame-dt clamp in milliseconds (`@max_frame_dt` /
+/// `VICTORY_MAX_FRAME_DT_MS`; `0.0` = disabled, default OFF).
+pub fn max_frame_dt_ms() -> f32 {
+    frame::dt_clamp::max_ms()
+}
+
+/// The title crashed (unhandled): if it was its watchdog after a hung card,
+/// the hang guard names what the card stopped in before the process ends.
+#[cfg(windows)]
+pub fn title_crashed() {
+    if let Some(host) = host::made_host() {
+        hang_guard::device_removed(&host.device);
+    }
+}
 #[cfg(windows)]
 pub use cores::title_affinity;
+#[cfg(windows)]
+pub use cores::{stream_priority, title_highest_now, title_highest_thread, title_low_now, title_low_thread};
 #[cfg(windows)]
 pub use inplace::{title_memory_freeing, title_memory_section, title_memory_section_gone, title_memory_view};
 #[cfg(windows)]
@@ -180,6 +205,33 @@ pub(crate) fn read_live_audio(text: &str) {
     LIVE_AUDIO.store(v, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Whether `VICTORY_DENORMALS=1` / `@denormals=1` (or its `VICTORY_AB` phase)
+/// is active: sets FTZ|DAZ (`MXCSR |= 0x8040`) on title threads. Default ON
+/// since 12-07 (RX 580 1080p city, same spot and draws: 7.47 -> 8.22 fps, no
+/// visual or physics change seen); `VICTORY_DENORMALS=0` turns it off.
+#[cfg(windows)]
+pub fn denormals_on() -> bool {
+    #[cfg(feature = "diagnostics")]
+    if let Some(on) = ab::pick("VICTORY_DENORMALS") {
+        return on;
+    }
+    static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let env_on = *ENV.get_or_init(|| std::env::var("VICTORY_DENORMALS").map_or(true, |v| v.trim() != "0"));
+    switch::live_or(switch::LiveFlag::Denormals, env_on)
+}
+
+/// Whether `VICTORY_PRIORITY_BOOST=1` / `@priority_boost=1` (or its `VICTORY_AB`
+/// phase) is active: keeps Windows wake-up priority boost enabled when the title
+/// tries to disable it, default OFF.
+#[cfg(windows)]
+pub fn priority_boost_on() -> bool {
+    #[cfg(feature = "diagnostics")]
+    if let Some(on) = ab::pick("VICTORY_PRIORITY_BOOST") {
+        return on;
+    }
+    crate::live_off!(switch::LiveFlag::PriorityBoost, "VICTORY_PRIORITY_BOOST")
+}
+
 /// Whether audio decoding (XMA + Opus APU) is enabled (`VICTORY_AUDIO=off|0`
 /// disables decoding and outputs silence without stalling the title).
 pub fn audio_enabled() -> bool {
@@ -201,6 +253,21 @@ pub fn audio_enabled() -> bool {
         }
         on
     })
+}
+
+/// Live toggle for concurrent DirectStorage archive read capping
+/// (`@dstorage_file_reads=0|1`, startup default ON if `VICTORY_DSTORAGE_FILE_READS`
+/// is `1..=64`, else OFF).
+#[cfg(windows)]
+pub fn dstorage_file_reads_on() -> bool {
+    static ENV_DEFAULT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let default = *ENV_DEFAULT.get_or_init(|| {
+        std::env::var("VICTORY_DSTORAGE_FILE_READS")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .is_some_and(|n| (1..=64).contains(&n))
+    });
+    switch::live_or(switch::LiveFlag::DstorageFileReads, default)
 }
 
 /// CPU-count-derived worker thread profile (`VICTORY_CPU_PROFILE=1`; default OFF).

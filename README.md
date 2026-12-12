@@ -2,7 +2,7 @@
 
 **Old Wolf** is a free Windows launcher that runs your own copy of the Xbox Series version of GTA VI on a PC, tuned for older graphics cards like the **AMD Radeon RX 580 8 GB**. You click **Play**, it starts the game with the right settings.
 
-It is built on **Simo's ([@Nharzallah](https://x.com/Nharzallah)) fork of [VIctory](https://github.com/Marvisak/VIctory)**, the Xbox Series runtime by Marvisak and contributors.
+It is built on **Simo's fork of [VIctory](https://github.com/Marvisak/VIctory)**, the Xbox Series runtime by Marvisak and contributors.
 
 > [!WARNING]
 > **Experimental.** Expect low fps (about 10-18), slow first minutes, missing textures and possible GPU freezes. **Save your work before you play.**
@@ -139,7 +139,7 @@ To open these, press **Win + R**, type `%LOCALAPPDATA%` and press Enter.
 
 ## Credits
 
-- **Simo ([@Nharzallah](https://x.com/Nharzallah))**: the runtime is Simo's fork of VIctory; the main work is Simo's
+- **Simo**: the runtime is Simo's fork of VIctory; the main work is Simo's
 - **[VIctory](https://github.com/Marvisak/VIctory)**: Xbox Series runtime by Marvisak and contributors
 - **[Biskwit/VIctory-reloaded](https://github.com/Biskwit/VIctory-reloaded)**: submit-thread speedups
 - **[ToLIManl/VIctory-Hydra](https://github.com/ToLIManl/VIctory-Hydra)**: quality patch ideas and addresses
@@ -156,7 +156,7 @@ Technical notes, measurements and all `VICTORY_*` switches: **[rx580/NOTES.md](r
 
 ## Tuning for your own PC
 
-**[mypc/](mypc/OPTIMIZATIONS.md)** holds a per-PC profile added on top of the stock RX 580 settings:
+**[mypc/](mypc/OPTIMIZATIONS.md)** holds a per-PC profile added on top of the stock Old Wolf v0.3.5 settings:
 `mypc/run_mypc.ps1` detects your GPU/VRAM, CPU (cores, hybrid or not) and RAM, picks the
 matching `VICTORY_*` settings and starts the game; `mypc/OPTIMIZATIONS.md` documents every
 knob and how to A/B changes.
@@ -170,10 +170,6 @@ knob and how to A/B changes.
 .\mypc\summarize.ps1 runA.jsonl runB.jsonl            # median/p95 A/B diff of two runs
 .\mypc\save_guard.ps1                                  # snapshot saves while you play (the port can freeze)
 ```
-
-`-FpsLog` writes ~4 JSON lines/s (fps, frame_ms, GPU/submit ms, 1% low, draws, VRAM, RAM)
-while the HUD is visible; `-Npcs off` skips pedestrian rendering via hashes you capture
-with `VICTORY_DRAW_MAP` (instructions in `mypc/skip/skip_npcs.txt`).
 
 ### Why is `OldWolf.exe` not in the releases of this fork?
 

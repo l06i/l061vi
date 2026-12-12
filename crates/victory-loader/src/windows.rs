@@ -504,6 +504,17 @@ impl LoadedImage {
                 // SAFETY: forwarded from the caller of `spawn_main`.
                 unsafe { self.run_tls_callbacks(DLL_PROCESS_ATTACH) };
                 crate::threads::attached(self.base());
+                // GPU8 Part B (ported from `larp-gtx-edition`, GPL-3, commit `e97fe39`):
+                // enable x86_64 FTZ|DAZ (`MXCSR |= 0x8040`) on `title-main`, and (PR #96,
+                // Nogsx) on every thread attached after it, when `VICTORY_DENORMALS`
+                // (default ON since 12-07; `0`/`off`/`false`/`no` turns it off).
+                #[cfg(target_arch = "x86_64")]
+                {
+                    crate::threads::set_denormals(!std::env::var("VICTORY_DENORMALS").is_ok_and(|v| {
+                        matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no")
+                    }));
+                    crate::threads::denormals_off();
+                }
                 type Entry = unsafe extern "system" fn(*mut c_void) -> u32;
                 // SAFETY: the entry RVA came from the original image header.
                 let entry: Entry =

@@ -583,12 +583,15 @@ pub(crate) fn sync_heaps() {
             let taken = written.take(start as usize, end as usize);
             phase.end();
             spent[0] += since(began);
-            for (range_from, range_end) in taken {
-                let mut page = range_from & !(crate::watch::PAGE - 1);
-                while page < range_end {
-                    parts.push((page.max(range_from), (page + crate::watch::PAGE).min(range_end), false));
-                    page += crate::watch::PAGE;
-                }
+            // Whole records, each in one part only (foxhound #504, via
+            // Darner 7a2c516): before, the written ranges were cut at watch
+            // pages and a record across a page's start was left to the part
+            // of its first byte, which did not exist when only the second
+            // page was written, so the record was never mirrored (a stale
+            // descriptor on the card). Parts begin on a record, so the
+            // loop below takes the first record as the part's start.
+            for (from, to) in sync_record_parts(taken, start as usize, step, mirrored_count) {
+                parts.push((from, to, false));
             }
         }
         // The marks' runs are short: more of them a job.
@@ -888,14 +891,27 @@ static SYNC_SPLIT: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomi
 pub(crate) fn sync_line(frames: f64) {
     crate::draw::in_place_indirect_line(frames);
     crate::port_descriptors::line(frames);
+    host::view_cache_line(frames);
     let [twins, moved, lost] = [0, 1, 2].map(|i| host::TWINS[i].swap(0, std::sync::atomic::Ordering::Relaxed));
+    let shifted = host::TWINS_SHIFTED.swap(0, std::sync::atomic::Ordering::Relaxed);
     if twins > 0 {
         tracing::info!(
-            "raw twins of buffer views made per frame (VICTORY_RAW_VIEWS=0: none): {:.0}, of them {:.1} that do not begin on 16 bytes ({:.1} null)",
+            "raw twins of buffer views made per frame (VICTORY_RAW_VIEWS=0: none): {:.0}, of them {:.1} that do not begin on 16 bytes ({:.1} null, {:.1} shifted)",
             twins as f64 / frames,
             moved as f64 / frames,
-            lost as f64 / frames
+            lost as f64 / frames,
+            shifted as f64 / frames
         );
+        let why = [0, 1, 2, 3].map(|i| host::TWIN_NULL_WHY[i].swap(0, std::sync::atomic::Ordering::Relaxed) as f64 / frames);
+        if lost > 0 {
+            tracing::info!(
+                "null twins by why per frame: srv not moved {:.1}, srv move refused {:.1}, uav not moved {:.1}, uav move refused {:.1}",
+                why[0],
+                why[1],
+                why[2],
+                why[3]
+            );
+        }
     }
     let [pages, looked, mirrored, micros, tabled, later, waited] = [0, 1, 2, 3, 4, 5, 6].map(|i| SYNCED[i].swap(0, std::sync::atomic::Ordering::Relaxed));
     let split = [0, 1, 2, 3, 4].map(|i| SYNC_SPLIT[i].swap(0, std::sync::atomic::Ordering::Relaxed) as f64);
@@ -943,6 +959,38 @@ pub(crate) fn sync_line(frames: f64) {
         split[3] / 1e6 / frames,
         split[4] / 1e6 / frames
     );
+}
+
+/// The parts of a heap to look at for the written byte ranges `taken`: the
+/// records (of `step` bytes from `start`, the first `count`) any of them
+/// touches, each in exactly one part. A part is a run of whole records within
+/// one watch page, or a single record that crosses a page boundary, so that a
+/// failed read of one page cannot hide the records of its neighbour.
+/// Ported from foxhound #504 by way of Darner 7a2c516 (GPL-3.0).
+#[cfg(windows)]
+fn sync_record_parts(mut taken: Vec<(usize, usize)>, start: usize, step: u64, count: u32) -> Vec<(usize, usize)> {
+    if !taken.is_sorted_by_key(|part| part.0) {
+        taken.sort_unstable();
+    }
+    let mut parts = Vec::new();
+    // The first record no part has yet: written ranges may overlap.
+    let mut next = 0;
+    for (from, to) in taken {
+        if from >= to || from < start {
+            continue;
+        }
+        let slots = changed_slots(from, to, start, step, count);
+        let mut index = slots.start.max(next);
+        while index < slots.end {
+            let at = start + (index * step) as usize;
+            let left = crate::watch::PAGE - at % crate::watch::PAGE;
+            let n = (left as u64 / step).max(1).min(slots.end - index);
+            parts.push((at, at + (n * step) as usize));
+            index += n;
+        }
+        next = next.max(slots.end);
+    }
+    parts
 }
 
 /// Title descriptor slots in a changed byte range that have host counterparts.
@@ -1070,6 +1118,28 @@ pub(crate) fn with_view_heap<T>(f: impl FnOnce(&host::HostHeap) -> T) -> Option<
         .filter_map(|heap| heap.host.get()?.as_ref())
         .max_by_key(|host| host.count())?;
     Some(f(host))
+}
+
+/// Flushes deferred typed null descriptors whose retiring GPU submissions have
+/// finished (`descriptor/host.rs`).
+#[cfg(windows)]
+pub(crate) fn flush_deferred_nulls() {
+    if !crate::live_off!(crate::switch::LiveFlag::DeferredNulls, "VICTORY_DEFERRED_NULLS") {
+        return;
+    }
+    let Ok(heaps) = SHADER_HEAPS.try_read() else {
+        return;
+    };
+    let finished = crate::host::submissions().1;
+    for &(_, _, at) in heaps.iter() {
+        // SAFETY: registered heaps are live (removed when dropped).
+        let heap = unsafe { &*(at as *const Heap) };
+        if !heap.samplers()
+            && let Some(Some(host)) = heap.host.get()
+        {
+            host.flush_deferred_nulls(finished);
+        }
+    }
 }
 
 /// Makes dynamic slot `index` of the host heap behind the title heap at
@@ -1607,7 +1677,7 @@ static MADE_LATE: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new(
 /// texture's own lock: nothing else is locked here).
 #[cfg(windows)]
 pub(crate) fn texture_made(resource: usize) {
-    host::bump_view_cache_epoch();
+    host::bump_resource_views(resource);
     MADE_LATE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -1791,7 +1861,7 @@ pub(crate) fn wait_view_makers() {
 pub(crate) fn forget(resource: usize) {
     #[cfg(windows)]
     {
-        host::bump_view_cache_epoch();
+        host::bump_resource_views(resource);
         WAITING
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1830,6 +1900,39 @@ fn view_at(i: u32, generation: u32) -> Option<View> {
         PLACED => views_read().placed_of(i, generation),
         _ => None,
     }
+}
+
+/// If `words` (already checked against [`VIEW_TAG`]) encodes an inline constant
+/// buffer view, returns `(address, size)` directly without touching `LIST_VIEWS`
+/// or `VIEWS` locks.
+#[inline]
+pub(crate) fn constant_from_record(words: [u32; 3]) -> Option<(u64, u32)> {
+    if words[2] >> KIND_SHIFT != CONSTANT {
+        return None;
+    }
+    match constant_of(words[1], words[2]) {
+        View::Constant(address, size) => Some((address, size)),
+        _ => None,
+    }
+}
+
+/// If `words` (already checked against [`VIEW_TAG`]) encodes an inline placed
+/// view, returns `(shape_id, address)` without acquiring `VIEWS`.
+#[inline]
+pub(crate) fn placed_inline_parts(words: [u32; 3]) -> Option<(u32, u64)> {
+    if words[2] >> KIND_SHIFT != PLACED {
+        return None;
+    }
+    let p = payload(words[1], words[2]);
+    let address = p & ((1 << PLACED_ADDRESS_BITS) - 1);
+    let shape = (p >> PLACED_ADDRESS_BITS) as u32;
+    Some((shape, address))
+}
+
+/// Returns the immutable `(unordered, resource_words, view_rest_words)` for
+/// append-only `shape` index `shape`, for thread-local shape caching.
+pub(crate) fn placed_shape_at(shape: u32) -> Option<(bool, [u32; 14], [u32; 14])> {
+    views_read().shapes.get(shape as usize).copied()
 }
 
 /// The words of the record at `handle`, if they are a view's.
@@ -2244,6 +2347,38 @@ mod tests {
             ),
             5..5
         );
+    }
+
+    /// Written ranges become parts of whole records, each record touched in
+    /// exactly one part, none across a watch page unless it is one record
+    /// (foxhound #504, Darner 7a2c516).
+    #[cfg(windows)]
+    #[test]
+    fn dirty_parts_cover_only_touched_records_once() {
+        let page = crate::watch::PAGE;
+        for step in [16usize, 32] {
+            for offset in [0usize, 1, 8, step - 1] {
+                let start = page - offset;
+                let count = page / step + 3;
+                let end = start + count * step;
+                let dirty = vec![
+                    (end - 1, end + 1),
+                    (start + 1, start + 2),
+                    (start + 5, start + 8),
+                    (2 * page - 1, 2 * page + 1),
+                ];
+                let expected: Vec<_> = (0..count)
+                    .filter(|i| dirty.iter().any(|&(a, b)| a < start + (i + 1) * step && start + i * step < b))
+                    .collect();
+                let mut seen = Vec::new();
+                for (a, b) in sync_record_parts(dirty, start, step as u64, count as u32) {
+                    assert_eq!(((a - start) % step, (b - start) % step), (0, 0));
+                    assert!(a / page == (b - 1) / page || b - a == step);
+                    seen.extend((a - start) / step..(b - start) / step);
+                }
+                assert_eq!(seen, expected);
+            }
+        }
     }
 
     #[test]

@@ -142,8 +142,8 @@ if (-not $Output) { $Output = if ($tier -eq 'igpu' -or $tier -eq 'low') { '1280x
 if (-not $RenderScale) { $RenderScale = if ($tier -eq 'high') { '1.0' } else { '' } }  # '' = the title's own 2/3
 
 # Same list the runtime accepts (crates/victory-loader/src/resolution.rs MODES):
-# the title's five display modes plus 854x480, this fork's experimental addition.
-$supportedOutputs = '854x480', '1280x720', '1664x936', '1920x1080', '2560x1440', '3840x2160'
+# the title's five display modes.
+$supportedOutputs = '1280x720', '1664x936', '1920x1080', '2560x1440', '3840x2160'
 if ($supportedOutputs -notcontains $Output) {
     Warn "VICTORY_OUTPUT=$Output is not a supported mode ($($supportedOutputs -join ', ')); the runtime will ignore it and the game keeps its own size"
 }
@@ -181,7 +181,12 @@ $settings = @{
     CARD_AWAKE = '0'
     # CPU
     TITLE_HIGHEST = '-1'; THIN = '1'; PIPELINE_BOOK = '1'
+    # Old Wolf v0.3.5 enhancements
+    TABLES_FAST = '1'; PLACED_BUF_FAST = '1'; CLAMP_FITS = '1'; HALF_SHADOW = '1'; VRS_TIER1 = '1'
+    AMBIENT_FAST = '1'; COMING_AT_SUBMIT = '1'; STREAM_LOW = '1'; TEX_HASH_ONCE = '1'; TEX_TURN_SPREAD = '1'
+    SWEEP_CURSOR_FIX = '1'; TRIM_BACKOFF = '1'; FLOOR_GLOSS_FIX = '1'; AMBIENT_SAFE = '1'; UI_PLANE_FALLBACK = '1'
 }
+if ($vramGB -le 4.5) { $settings.VRAM_4GB_GUARD = '1' }
 if ($useCpuProfile) {
     $settings.CPU_PROFILE = '1'   # the profile owns THIN/LAND/MAP/WIDE/UNDER/VIEW/DSTORAGE threads
 } else {
@@ -222,7 +227,7 @@ if ($UnlockTitleThreads) { $env:VICTORY_TITLE_AFFINITY = '0' }
 Say "== plan =="
 Say ("  output {0}, render scale {1}, upscaler {2}" -f $Output, $(if ($RenderScale) { $RenderScale } else { 'title 2/3' }), $settings.UPSCALER)
 if ($tier -eq 'low' -or $tier -eq 'igpu') {
-    Say "  too slow? -Output 854x480 (true 480p window, experimental) or -RenderScale 0.5 (640x360 internal under a 720p window)"
+    Say "  too slow? Try -RenderScale 0.5 (640x360 internal under a 720p window) or -SkipPreset balanced"
 }
 Say ("  texture pool on, L0 overflow cap {0} MB, residency{1}" -f $l0MaxMB, $(if ($limitedResidency) { ' (limited: RAM <= 32 GB)' } else { '' }))
 Say ("  CPU threads: {0}" -f $(if ($useCpuProfile) { 'VICTORY_CPU_PROFILE=1 (runtime scales thin/land/map/wide/under/view/dstorage to your core count)' } else { "THIN_THREADS=$($settings.THIN_THREADS) LAND_THREADS=$($settings.LAND_THREADS) MAP_THREADS=$(if ($settings.ContainsKey('MAP_THREADS')) { $settings.MAP_THREADS } else { 'adaptive' })" } ))

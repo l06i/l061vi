@@ -257,6 +257,9 @@ struct Pool {
     /// One batch at a time.
     turn: Mutex<()>,
     threads: usize,
+    /// How many of `threads` (this one counted) a batch wakes; `0`: all of
+    /// them (`@view_threads`, [`each_view`]).
+    limit: std::sync::atomic::AtomicUsize,
     /// Lock-free work index & batch size when `@lockfree_pools=1`.
     next: std::sync::atomic::AtomicUsize,
     count: std::sync::atomic::AtomicUsize,
@@ -307,6 +310,7 @@ impl Pool {
             idle: Condvar::new(),
             turn: Mutex::new(()),
             threads,
+            limit: std::sync::atomic::AtomicUsize::new(0),
             next: std::sync::atomic::AtomicUsize::new(0),
             count: std::sync::atomic::AtomicUsize::new(0),
             lf_running: std::sync::atomic::AtomicUsize::new(0),
@@ -395,10 +399,21 @@ impl Pool {
     }
 
     fn each_with_mode(&self, count: usize, f: &(dyn Fn(usize) + Sync), lockfree: bool) {
-        if count < 2 || self.threads < 2 {
+        let limit = self.limit.load(Ordering::Relaxed);
+        let threads = if limit == 0 { self.threads } else { limit.min(self.threads) };
+        if count < 2 || threads < 2 {
             (0..count).for_each(f);
             return;
         }
+        // Wakes the helpers a batch is for: all of them, or `threads - 1`
+        // (a helper not woken stays waiting and takes no part).
+        let wake = |count: usize| {
+            if threads == self.threads && count >= threads {
+                self.more.notify_all();
+            } else {
+                (1..count.min(threads)).for_each(|_| self.more.notify_one());
+            }
+        };
         let _spread = crate::timeline::span("landing: spread over threads");
         let _turn = self.turn.lock().unwrap_or_else(|e| e.into_inner());
         // SAFETY: the lifetime is left out only until this call returns, and
@@ -414,11 +429,7 @@ impl Pool {
                 state.work = Some(work);
                 state.epoch = state.epoch.wrapping_add(1);
             }
-            if count >= self.threads {
-                self.more.notify_all();
-            } else {
-                (1..count).for_each(|_| self.more.notify_one());
-            }
+            wake(count);
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 loop {
                     let i = self.next.fetch_add(1, Ordering::Relaxed);
@@ -446,11 +457,7 @@ impl Pool {
         let mut state = self.state();
         (state.work, state.next, state.count, state.panicked, state.lockfree) = (Some(work), 0, count, false, false);
         drop(state);
-        if count > self.threads {
-            self.more.notify_all();
-        } else {
-            (1..count).for_each(|_| self.more.notify_one());
-        }
+        wake(count);
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             loop {
                 let Some((_, i)) = take(&mut self.state()) else { break };
@@ -509,8 +516,10 @@ pub(crate) fn each_under(count: usize, f: &(dyn Fn(usize) + Sync)) {
 /// wait for the first, lists for the second, and each kept the other waiting.
 pub(crate) fn each_view(records: bool, count: usize, f: &(dyn Fn(usize) + Sync)) {
     static POOLS: [OnceLock<&'static Pool>; 2] = [const { OnceLock::new() }; 2];
-    POOLS[usize::from(records)]
-        .get_or_init(|| {
+    // The views' pool keeps up to six threads, of which the started count
+    // works unless `@view_threads=<N>` says otherwise (12-04 live A/B).
+    static STARTED: OnceLock<usize> = OnceLock::new();
+    let pool = POOLS[usize::from(records)].get_or_init(|| {
             let default = crate::cores::cpu_profile().map_or(
                 if records { 6usize } else { 4 },
                 |p| if records { p.view_records } else { p.view_make },
@@ -523,10 +532,36 @@ pub(crate) fn each_view(records: bool, count: usize, f: &(dyn Fn(usize) + Sync))
             } else {
                 std::env::var("VICTORY_VIEW_THREADS").ok().and_then(|v| v.trim().parse().ok())
             };
-            let threads = asked.unwrap_or(default);
-            Pool::new(if records { "victory-records" } else { "victory-views" }, threads.clamp(1, 16))
-        })
-        .each(count, f);
+            let threads = asked.unwrap_or(default).clamp(1, 16);
+            if records {
+                return Pool::new("victory-records", threads);
+            }
+            let _ = STARTED.set(threads);
+            let pool = Pool::new("victory-views", threads.max(6));
+            pool.limit.store(threads, Ordering::Relaxed);
+            pool
+        });
+    if !records {
+        let want = crate::switch::live_view_threads().or_else(|| STARTED.get().copied()).unwrap_or(0);
+        if pool.limit.load(Ordering::Relaxed) != want {
+            pool.limit.store(want, Ordering::Relaxed);
+        }
+    }
+    pool.each(count, f);
+}
+
+/// Calls `f` with every number below `count`, on this thread and on threads
+/// kept for parallel per-slot work in the texture pass (`VICTORY_TEXPAR`,
+/// from larpxiaohu/victory-xiaohu v2.2 (b4a59d300), GPL-3.0). Spawned lazily
+/// only when `threads >= 2` and `count >= 2`.
+pub(crate) fn each_texpar(threads: usize, count: usize, f: &(dyn Fn(usize) + Sync)) {
+    if count < 2 || threads < 2 {
+        (0..count).for_each(f);
+        return;
+    }
+    let t = threads.clamp(2, 8);
+    static POOLS: [OnceLock<&'static Pool>; 7] = [const { OnceLock::new() }; 7];
+    POOLS[t - 2].get_or_init(|| Pool::new("victory-texpar", t)).each(count, f);
 }
 
 /// A piece to land: the copy's number, the title address, its bytes.

@@ -44,8 +44,28 @@ pub const SLOT_STRIDES_COUNT: u32 = 1 << 21;
 /// Read by a program that takes the address out of a descriptor it picks
 /// at a computed index and walks the memory behind it.
 pub const VIEW_ADDRESSES: u32 = SLOT_STRIDES_COUNT * 4;
+/// Where the [`SLOT_STRIDES`] buffer's third table begins (bytes): one dword
+/// per view heap slot, the bytes (0, 4, 8 or 12) by which the host's raw twin
+/// of the buffer view there begins before the console's view. A raw view must
+/// begin on 16 bytes; a twin the host cannot move there (Polaris, RDNA 2: the
+/// CPU descriptor is a driver record, `move_raw` refuses it) begins on the 16
+/// below, and every raw access through it adds this (larp-rx580's view shifts,
+/// t253 there). Without it those twins were null: 150-280 a frame in the
+/// world on an RX 580, the trees' instance culling among them, and single
+/// trees went missing at middle distance (2026-12-09).
+pub const VIEW_SHIFTS: u32 = VIEW_ADDRESSES + SLOT_STRIDES_COUNT * 8;
 /// Bytes of the whole [`SLOT_STRIDES`] buffer.
-pub const SLOT_STRIDES_BYTES: u32 = VIEW_ADDRESSES + SLOT_STRIDES_COUNT * 8;
+pub const SLOT_STRIDES_BYTES: u32 = VIEW_SHIFTS + SLOT_STRIDES_COUNT * 4;
+
+/// Whether raw twins that cannot begin where the console's view does are kept,
+/// begun on the 16 bytes below, with their shift in [`VIEW_SHIFTS`]
+/// (`VICTORY_TWIN_SHIFT=1`; default off since 2026-12-09: vehicle colours came
+/// out teal and trees flickered with it). Read by the host and the
+/// translator alike, so both sides agree.
+pub fn twin_shift_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_TWIN_SHIFT").is_ok_and(|v| v.trim() == "1"))
+}
 
 /// Title memory by address (`resource::MEMORY`): console code reads and
 /// writes through raw 40-bit addresses it takes from root constants,
@@ -180,6 +200,36 @@ pub fn view_heap_limit() -> u32 {
     VIEW_LIMIT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Exclusive upper bound of directly mirrored title slots on capped NVIDIA
+/// heaps (fix by Taliban). Zero means no guard (always 0 on AMD / uncapped
+/// hosts). Runtime-generated tables use a different address provenance and
+/// retain their indices in the dynamic reserve.
+static NVIDIA_TITLE_LIMIT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Configures [`NVIDIA_TITLE_LIMIT`] from host view-heap probing.
+pub fn set_nvidia_title_limit(first_dynamic: u32) {
+    NVIDIA_TITLE_LIMIT.store(first_dynamic, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static NVIDIA_TITLE_GUARD_HERE: std::cell::Cell<Option<(u32, u32)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The exclusive title boundary and permanent null index on capped NVIDIA
+/// heaps (by Taliban). Set by the host before any translation; never active
+/// on uncapped / AMD hosts.
+pub fn nvidia_title_guard() -> Option<(u32, u32)> {
+    #[cfg(test)]
+    if let Some(bounds) = NVIDIA_TITLE_GUARD_HERE.get() {
+        return Some(bounds);
+    }
+    let first = NVIDIA_TITLE_LIMIT.load(std::sync::atomic::Ordering::Relaxed);
+    let null = view_heap_limit();
+    (first != 0 && first < null).then_some((first, null))
+}
+
 /// Where the host's raw twins of its buffer views start in its view heaps (0: there are none).
 ///
 /// A buffer a shader picks from the heap by an index it computes is read as raw bytes whatever
@@ -269,6 +319,10 @@ pub(crate) struct Shader {
     pub flags: u64,
     /// Heap handles made with a non-uniform index.
     pub nonuniform_handles: u32,
+    /// Raw-twin handles and the shift of their view ([`VIEW_SHIFTS`]), read
+    /// where the handle was made: every raw access through one adds it
+    /// ([`Shader::op`]).
+    pub view_shifts: std::collections::HashMap<V, V>,
     /// A compute shader with this thread-group size.
     pub threads: Option<[u32; 3]>,
     /// The wave size a compute shader requires (`WaveSize`).
@@ -278,6 +332,9 @@ pub(crate) struct Shader {
     lds: Option<V>,
     main: V,
     pub entry: usize,
+    /// Threads meet (LDS, barrier, wave or quad op) or memory is written:
+    /// no mesh as vertex shader.
+    pub meets: bool,
 }
 
 impl Shader {
@@ -328,12 +385,14 @@ impl Shader {
             mesh_emu_srv: None,
             flags: 0,
             nonuniform_handles: 0,
+            view_shifts: std::collections::HashMap::new(),
             threads: None,
             wave_size: None,
             lds_dwords: 0,
             lds: None,
             main,
             entry,
+            meets: false,
         }
     }
 
@@ -346,6 +405,7 @@ impl Shader {
         let arr = self.m.array(self.lds_dwords, self.t.i32);
         let g = self.m.global("lds", arr, 3);
         self.lds = Some(g);
+        self.meets = true;
         g
     }
 
@@ -359,6 +419,40 @@ impl Shader {
         opcode: u32,
         args: &[V],
     ) -> V {
+        self.meets |= ["wave", "quad", "barrier", "atomic", "bufferUpdateCounter"].iter().any(|p| name.starts_with(p))
+            || name.contains("Store");
+        // A raw access through a twin that begins early ([`VIEW_SHIFTS`]):
+        // its byte offset moves on by the view's shift, unless the sum
+        // passes 2^32 (an offset below the view's start stays outside it).
+        let shifted;
+        let args = match args.first().and_then(|h| self.view_shifts.get(h)).copied() {
+            Some(shift) => {
+                let at = if name.starts_with("rawBufferLoad")
+                    || name.starts_with("rawBufferStore")
+                    || name.starts_with("atomicCompareExchange")
+                {
+                    Some(1)
+                } else if name.starts_with("atomicBinOp") {
+                    Some(2)
+                } else {
+                    None
+                };
+                match at {
+                    Some(i) if i < args.len() && self.m.type_of(args[i]) == self.t.i32 => {
+                        let off = args[i];
+                        let biased = self.m.bin(block, super::bitcode::Bin::Add, off, shift);
+                        let wrapped = self.m.cmp(block, super::bitcode::pred::IULT, biased, shift);
+                        let moved = self.m.select(block, wrapped, off, biased);
+                        let mut v = args.to_vec();
+                        v[i] = moved;
+                        shifted = v;
+                        &shifted[..]
+                    }
+                    _ => args,
+                }
+            }
+            None => args,
+        };
         let mut params = vec![self.t.i32];
         params.extend(args.iter().map(|&a| self.m.type_of(a)));
         let fty = self.m.func_ty(ret, params);

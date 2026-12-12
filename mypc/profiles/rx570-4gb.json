@@ -1,5 +1,21 @@
 {
-  "notes": "RX 570 4 GB + Xeon E5-2680 v4 (14c/28t) + 12 GB RAM. Run: .\\mypc\\run_mypc.ps1 -GameDir D:\\path\\to\\game -Profile mypc\\profiles\\rx570-4gb.json -SkipPreset balanced",
-  "_readme": "Keys are VICTORY knob names WITHOUT the prefix; values override the auto-picked settings (see mypc/OPTIMIZATIONS.md). 'notes' and '_...' keys are ignored. The auto profile already gives this machine: tier low (720p default), L0 overflow cap 2048 MB, RESIDENCY_LIMITED=1, VICTORY_CPU_PROFILE=1 (28 threads), watchdog MaxGB=27 / MinFreeGB=0.75.",
-  "OUTPUT": "854x480"
+  "notes": "RX 570 4 GB + Xeon E5-2680 v4 (14c/28t) + 12 GB RAM. Ultimate performance profile for Old Wolf v0.3.5.",
+  "_readme": "Keys are VICTORY knob names WITHOUT the prefix. OUTPUT defaults to 1280x720 (720p).",
+  "OUTPUT": "1280x720",
+  "VRAM_4GB_GUARD": "1",
+  "TABLES_FAST": "1",
+  "PLACED_BUF_FAST": "1",
+  "CLAMP_FITS": "1",
+  "HALF_SHADOW": "1",
+  "VRS_TIER1": "1",
+  "AMBIENT_FAST": "1",
+  "COMING_AT_SUBMIT": "1",
+  "STREAM_LOW": "1",
+  "TEX_HASH_ONCE": "1",
+  "TEX_TURN_SPREAD": "1",
+  "SWEEP_CURSOR_FIX": "1",
+  "TRIM_BACKOFF": "1",
+  "FLOOR_GLOSS_FIX": "1",
+  "AMBIENT_SAFE": "1",
+  "UI_PLANE_FALLBACK": "1"
 }
