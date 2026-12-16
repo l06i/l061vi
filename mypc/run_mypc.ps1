@@ -208,8 +208,23 @@ if ($RenderScale) { $settings.RENDER_SCALE = $RenderScale }
 # Profile overrides on top of everything auto-picked (keys are knob names, no prefix).
 $profileKeys = @()
 if ($Profile) {
-    if (Test-Path $Profile -PathType Container) { throw "-Profile '$Profile' is a directory - pass the .json file (e.g. mypc\profiles\rx570-4gb.json)" }
-    if (-not (Test-Path $Profile)) { throw "no profile file: $Profile" }
+    $resolved = $Profile
+    if (-not (Test-Path $resolved -PathType Leaf)) {
+        $candidates = @(
+            (Join-Path $PSScriptRoot $Profile),
+            (Join-Path $PSScriptRoot "profiles\$Profile"),
+            (Join-Path $PSScriptRoot "profiles\$Profile.json"),
+            (Join-Path (Join-Path $PSScriptRoot '..') $Profile),
+            (Join-Path (Join-Path $PSScriptRoot '..') "mypc\profiles\$Profile"),
+            (Join-Path (Join-Path $PSScriptRoot '..') "mypc\profiles\$Profile.json")
+        )
+        foreach ($c in $candidates) {
+            if (Test-Path $c -PathType Leaf) { $resolved = $c; break }
+        }
+    }
+    if (Test-Path $resolved -PathType Container) { throw "-Profile '$resolved' is a directory - pass the .json file (e.g. mypc\profiles\rx570-4gb.json)" }
+    if (-not (Test-Path $resolved -PathType Leaf)) { throw "no profile file: $Profile (searched current dir, $PSScriptRoot and $PSScriptRoot\profiles)" }
+    $Profile = $resolved
     $prof = Get-Content $Profile -Raw | ConvertFrom-Json
     if ($prof.notes) { Say ("  profile notes: {0}" -f $prof.notes) }
     foreach ($p in $prof.PSObject.Properties) {
