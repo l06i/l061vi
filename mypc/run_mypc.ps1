@@ -38,6 +38,7 @@ param(
     [switch]$KeepQuality,          # no LOD / shadow / effect cuts
     [int]$Fg = 0,                  # 2 or 3: frame generation (2x or 3x; runs on same GPU or iGPU)
     [ValidateSet('', 'same', 'igpu')][string]$FgDevice = '', # 'same' = primary GPU (RX 570), 'igpu' = secondary Intel GPU
+    [int]$TexMax = 0,              # max texture dimension in pixels (e.g. 1024, 512); 0 = auto (1024 on low tier)
     [switch]$NoMenu,               # do not start the mod menu (Numpad 0 shows it)
     [double]$MaxGB = -1,           # -1 = auto from RAM; game is closed above this private memory
     [double]$MinFreeGB = -1,       # -1 = auto: 0.3 below 16 GB RAM, else 1.5; watchdog closes under this free RAM
@@ -398,6 +399,24 @@ if ($Npcs -eq 'off') {
         $lines += '%0'
         $lines += $npcHashes
         Say "  NPCs off: $($npcHashes.Count) shader hashes added to the skip file"
+    }
+}
+$preamble = @()
+$appliedTexMax = if ($TexMax -gt 0) { $TexMax } elseif ($tier -eq 'low' -and -not $KeepQuality) { 1024 } else { 0 }
+if ($appliedTexMax -gt 0) {
+    $preamble += "@texmax=$appliedTexMax"
+    Say ("  texture cap: @texmax={0} (fast world streaming & driving)" -f $appliedTexMax)
+}
+if ($env:VICTORY_IGPU_FG -ge 2) {
+    $preamble += "@fg=$($env:VICTORY_IGPU_FG)"
+    $preamble += "@fg_min_fps=0"
+}
+if ($preamble.Count -gt 0) {
+    if (-not $lines) {
+        $existing = if (Test-Path $skipFile) { @(Get-Content $skipFile | Where-Object { $_ -notmatch '^@(texmax|fg|fg_min_fps)=' }) } else { @($first) }
+        $lines = $preamble + $existing
+    } else {
+        $lines = $preamble + $lines
     }
 }
 if ($lines) {
