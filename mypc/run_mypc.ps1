@@ -36,7 +36,8 @@ param(
     [switch]$Sound,                # audio decoding is off by default (like stock)
     [switch]$SunShadow,            # sun shadows are off by default (like stock)
     [switch]$KeepQuality,          # no LOD / shadow / effect cuts
-    [int]$Fg = 0,                  # 2 or 3: frame generation on a second GPU (iGPU)
+    [int]$Fg = 0,                  # 2 or 3: frame generation (2x or 3x; runs on same GPU or iGPU)
+    [ValidateSet('', 'same', 'igpu')][string]$FgDevice = '', # 'same' = primary GPU (RX 570), 'igpu' = secondary Intel GPU
     [switch]$NoMenu,               # do not start the mod menu (Numpad 0 shows it)
     [double]$MaxGB = -1,           # -1 = auto from RAM; game is closed above this private memory
     [double]$MinFreeGB = -1,       # -1 = auto: 0.3 below 16 GB RAM, else 1.5; watchdog closes under this free RAM
@@ -222,7 +223,14 @@ if ($Profile) {
 
 foreach ($k in $settings.Keys) { Set-Item "Env:VICTORY_$k" $settings[$k] }
 if (-not $Sound) { $env:VICTORY_AUDIO = 'off' }
-if ($Fg -ge 2) { $env:VICTORY_IGPU_FG = "$Fg" }
+if ($Fg -ge 2) {
+    $env:VICTORY_IGPU_FG = "$Fg"
+    if ($FgDevice) {
+        $env:VICTORY_IGPU_FG_DEVICE = $FgDevice
+    } elseif (-not $env:VICTORY_IGPU_FG_DEVICE) {
+        $env:VICTORY_IGPU_FG_DEVICE = 'same'
+    }
+}
 if ($FidelityFxDir) { $env:VICTORY_FIDELITYFX_DIR = $FidelityFxDir }
 if ($UnlockTitleThreads) { $env:VICTORY_TITLE_AFFINITY = '0' }
 
@@ -230,6 +238,9 @@ Say "== plan =="
 Say ("  output {0}, render scale {1}, upscaler {2}" -f $Output, $(if ($RenderScale) { $RenderScale } else { 'title 2/3' }), $settings.UPSCALER)
 if ($tier -eq 'low' -or $tier -eq 'igpu') {
     Say "  too slow? Try -RenderScale 0.5 (640x360 internal under a 720p window) or -SkipPreset balanced"
+}
+if ($env:VICTORY_IGPU_FG -ge 2) {
+    Say ("  frame generation: {0}x on {1} (mod menu Numpad 0 / F8 toggles live)" -f $env:VICTORY_IGPU_FG, $(if ($env:VICTORY_IGPU_FG_DEVICE -eq 'same') { 'primary GPU (same)' } else { 'secondary iGPU' }))
 }
 Say ("  texture pool on, L0 overflow cap {0} MB, residency{1}" -f $l0MaxMB, $(if ($limitedResidency) { ' (limited: RAM <= 32 GB)' } else { '' }))
 Say ("  CPU threads: {0}" -f $(if ($useCpuProfile) { 'VICTORY_CPU_PROFILE=1 (runtime scales thin/land/map/wide/under/view/dstorage to your core count)' } else { "THIN_THREADS=$($settings.THIN_THREADS) LAND_THREADS=$($settings.LAND_THREADS) MAP_THREADS=$(if ($settings.ContainsKey('MAP_THREADS')) { $settings.MAP_THREADS } else { 'adaptive' })" } ))
