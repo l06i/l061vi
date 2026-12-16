@@ -185,6 +185,8 @@ $settings = @{
     TABLES_FAST = '1'; PLACED_BUF_FAST = '1'; CLAMP_FITS = '1'; HALF_SHADOW = '1'; VRS_TIER1 = '1'
     AMBIENT_FAST = '1'; COMING_AT_SUBMIT = '1'; STREAM_LOW = '1'; TEX_HASH_ONCE = '1'; TEX_TURN_SPREAD = '1'
     SWEEP_CURSOR_FIX = '1'; TRIM_BACKOFF = '1'; FLOOR_GLOSS_FIX = '1'; AMBIENT_SAFE = '1'; UI_PLANE_FALLBACK = '1'
+    # DirectStorage / World Streaming (fast driving & area transitions)
+    DSTORAGE_STAGING_MB = '256'; DSTORAGE_FILE_READS = '8'; DSTORAGE_WORKERS = '8'; MAP_THREADS = '8'
 }
 if ($vramGB -le 4.5) { $settings.VRAM_4GB_GUARD = '1' }
 if ($useCpuProfile) {
