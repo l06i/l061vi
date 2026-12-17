@@ -22,8 +22,5 @@
   "DSTORAGE_FILE_READS": "8",
   "DSTORAGE_WORKERS": "8",
   "MAP_THREADS": "8",
-  "TEXTURE_DROP_MIPS": "1",
-  "IGPU_FG": "2",
-  "IGPU_FG_DEVICE": "same",
-  "IGPU_FG_MIN_FPS": "0"
+  "TEXTURE_DROP_MIPS": "1"
 }

@@ -422,13 +422,18 @@ if ($appliedTexMax -gt 0) {
     $preamble += "@texmax=$appliedTexMax"
     Say ("  texture cap: @texmax={0} (fast world streaming & driving)" -f $appliedTexMax)
 }
-if ($env:VICTORY_IGPU_FG -ge 2) {
-    $preamble += "@fg=$($env:VICTORY_IGPU_FG)"
+if (-not $KeepQuality) {
+    $preamble += "@veh_cut=3.0"
+    $preamble += "@small_cull=7.0"
+    $preamble += "@lod_scale=0.05"
+}
+if ($Fg -ge 2) {
+    $preamble += "@fg=$Fg"
     $preamble += "@fg_min_fps=0"
 }
 if ($preamble.Count -gt 0) {
     if (-not $lines) {
-        $existing = if (Test-Path $skipFile) { @(Get-Content $skipFile | Where-Object { $_ -notmatch '^@(texmax|fg|fg_min_fps)=' }) } else { @($first) }
+        $existing = if (Test-Path $skipFile) { @(Get-Content $skipFile | Where-Object { $_ -notmatch '^@(texmax|fg|fg_min_fps|veh_cut|small_cull|lod_scale)=' }) } else { @($first) }
         $lines = $preamble + $existing
     } else {
         $lines = $preamble + $lines
@@ -440,6 +445,51 @@ if ($lines) {
     elseif ($ResetSkips) { Say '  skip file reset to the stock first-run set' }
 }
 $env:VICTORY_SKIP_FILE = $skipFile
+
+# Low traffic & pedestrian simulation density in title storage
+$storageDirs = @(
+    (Join-Path $env:LOCALAPPDATA 'victory\data\7952987A\storage'),
+    (Join-Path $env:LOCALAPPDATA 'OldWolf\data-simo\7952987A\storage')
+)
+foreach ($dir in $storageDirs) {
+    try {
+        if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force $dir | Out-Null }
+        $cfg = Join-Path $dir 'settings.xml'
+        if (-not (Test-Path $cfg)) {
+            @'
+<?xml version="1.0" encoding="UTF-8"?>
+<Settings>
+  <video>
+    <CityDensity value="0.000000" />
+    <PedVarietyMultiplier value="0.000000" />
+    <VehicleVarietyMultiplier value="0.000000" />
+  </video>
+  <graphics>
+    <CityDensity value="0.000000" />
+    <PedVarietyMultiplier value="0.000000" />
+    <VehicleVarietyMultiplier value="0.000000" />
+  </graphics>
+</Settings>
+'@ | Set-Content $cfg
+            Say "  traffic & ped density minimized in $cfg"
+        } else {
+            [xml]$xml = Get-Content $cfg -Raw
+            $changed = $false
+            foreach ($tag in 'CityDensity', 'PedVarietyMultiplier', 'VehicleVarietyMultiplier') {
+                $nodes = $xml.SelectNodes("//$tag")
+                if ($nodes) {
+                    foreach ($node in $nodes) {
+                        if ($node.value -ne '0.000000') { $node.value = '0.000000'; $changed = $true }
+                    }
+                }
+            }
+            if ($changed) {
+                $xml.Save($cfg)
+                Say "  traffic & ped density minimized in $cfg"
+            }
+        }
+    } catch {}
+}
 
 if ($FpsLog) {
     $fpsLog = Join-Path $state ('fps-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.jsonl')
