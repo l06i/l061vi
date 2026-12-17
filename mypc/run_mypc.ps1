@@ -157,9 +157,7 @@ if ($MaxGB -lt 0) {
     $MaxGB = if ($ramGB -le 32) { 27 } elseif ($ramGB -le 48) { 34 } else { 40 }
 }
 if ($MinFreeGB -lt 0) {
-    # Below 16 GB RAM the free-RAM floor must be low or the watchdog kills the game
-    # the moment Windows fills physical memory (the page file keeps it alive, slowly).
-    $MinFreeGB = if ($ramGB -lt 16) { 0.3 } else { 1.5 }
+    $MinFreeGB = if ($ramGB -lt 16) { 0 } else { 1.5 }
 }
 $limitedResidency = ($ramGB -le 32)
 

@@ -88,4 +88,4 @@ $env:VICTORY_FLOOR_GLOSS_FIX = "1"
 $env:VICTORY_AMBIENT_SAFE = "1"
 $env:VICTORY_UI_PLANE_FALLBACK = "1"
 $env:VICTORY_AUDIO = "off"
-& .\mypc\run_mypc.ps1 -GameDir "F:\Games\Grand Theft Auto VI\game" -Profile .\mypc\profiles\rx570-4gb.json -SkipPreset aggressive
+& .\mypc\run_mypc.ps1 -GameDir "F:\Games\Grand Theft Auto VI\game" -Profile .\mypc\profiles\rx570-4gb.json -SkipPreset aggressive -NoWatchdog
