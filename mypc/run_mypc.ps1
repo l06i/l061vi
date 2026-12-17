@@ -444,6 +444,23 @@ if ($lines) {
 }
 $env:VICTORY_SKIP_FILE = $skipFile
 
+$modMenuPath = Join-Path $state 'modmenu.json'
+try {
+    $menuObj = if (Test-Path $modMenuPath) { Get-Content $modMenuPath -Raw | ConvertFrom-Json } else { [PSCustomObject]@{} }
+    if (-not $menuObj.Val) { $menuObj | Add-Member -NotePropertyName Val -NotePropertyValue ([PSCustomObject]@{}) -ErrorAction SilentlyContinue }
+    if (-not $menuObj.Done) { $menuObj | Add-Member -NotePropertyName Done -NotePropertyValue @() -ErrorAction SilentlyContinue }
+    $menuObj.Val | Add-Member -NotePropertyName w_vehicles -NotePropertyValue 0 -Force
+    $menuObj.Val | Add-Member -NotePropertyName w_objects -NotePropertyValue 0 -Force
+    $menuObj.Val | Add-Member -NotePropertyName w_skyline -NotePropertyValue 0 -Force
+    $menuObj.Val | Add-Member -NotePropertyName w_lights -NotePropertyValue 0 -Force
+    $menuObj.Val | Add-Member -NotePropertyName w_groupb -NotePropertyValue 0 -Force
+    $menuObj.Val | Add-Member -NotePropertyName w_groupd -NotePropertyValue 0 -Force
+    $menuObj.Val | Add-Member -NotePropertyName w_groupe -NotePropertyValue 0 -Force
+    if ($menuObj.Done -notcontains 'bvhskin_removed_033') { $menuObj.Done = @($menuObj.Done) + 'bvhskin_removed_033' }
+    $menuObj | ConvertTo-Json -Depth 5 | Set-Content $modMenuPath
+    Say "  vehicle & world draw distance minimized to 0.1x in modmenu.json"
+} catch {}
+
 # Low traffic & pedestrian simulation density in title storage
 $storageDirs = @(
     (Join-Path $env:LOCALAPPDATA 'victory\data\7952987A\storage'),

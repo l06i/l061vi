@@ -63,6 +63,20 @@ $bvhBad = '^(023439f44041b689|1a77e876755eff12|207bf7d2f14a87e6|2cb480030989538a
 $lines = if (Test-Path $skip) { @(Get-Content $skip | Where-Object { $_ -notmatch '^@(texmax|fg|fg_min_fps|veh_cut|small_cull|lod_scale)=' -and $_.Trim() -notmatch $bvhBad }) } else { @() }
 Set-Content $skip (@('@texmax=1024') + $lines)
 
+$modMenuPath = "$dir\modmenu.json"
+$menuObj = if (Test-Path $modMenuPath) { Get-Content $modMenuPath -Raw | ConvertFrom-Json } else { [PSCustomObject]@{} }
+if (-not $menuObj.Val) { $menuObj | Add-Member -NotePropertyName Val -NotePropertyValue ([PSCustomObject]@{}) -ErrorAction SilentlyContinue }
+if (-not $menuObj.Done) { $menuObj | Add-Member -NotePropertyName Done -NotePropertyValue @() -ErrorAction SilentlyContinue }
+$menuObj.Val | Add-Member -NotePropertyName w_vehicles -NotePropertyValue 0 -Force
+$menuObj.Val | Add-Member -NotePropertyName w_objects -NotePropertyValue 0 -Force
+$menuObj.Val | Add-Member -NotePropertyName w_skyline -NotePropertyValue 0 -Force
+$menuObj.Val | Add-Member -NotePropertyName w_lights -NotePropertyValue 0 -Force
+$menuObj.Val | Add-Member -NotePropertyName w_groupb -NotePropertyValue 0 -Force
+$menuObj.Val | Add-Member -NotePropertyName w_groupd -NotePropertyValue 0 -Force
+$menuObj.Val | Add-Member -NotePropertyName w_groupe -NotePropertyValue 0 -Force
+if ($menuObj.Done -notcontains 'bvhskin_removed_033') { $menuObj.Done = @($menuObj.Done) + 'bvhskin_removed_033' }
+$menuObj | ConvertTo-Json -Depth 5 | Set-Content $modMenuPath
+
 Set-Location $destDir
 Remove-Item Env:VICTORY_IGPU_FG -ErrorAction SilentlyContinue
 Remove-Item Env:VICTORY_IGPU_FG_DEVICE -ErrorAction SilentlyContinue
