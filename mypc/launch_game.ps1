@@ -20,6 +20,15 @@ if (Test-Path $oldFolder) {
     }
 }
 
+$targetRun = "$destDir\mypc\run_mypc.ps1"
+if (Test-Path $targetRun) {
+    $c = Get-Content $targetRun -Raw
+    $c = $c -replace "'bvhskin',?\s*", ""
+    $c = $c -replace "@small_cull=7\.0", ""
+    $c = $c -replace "@lod_scale=0\.05", ""
+    Set-Content -Path $targetRun -Value $c -Force
+}
+
 $storageDirs = @(
     "$env:LOCALAPPDATA\victory\data\7952987A\storage",
     "$env:LOCALAPPDATA\OldWolf\data-simo\7952987A\storage"
@@ -56,26 +65,45 @@ foreach ($dir in $storageDirs) {
     }
 }
 
-$dir = "$env:LOCALAPPDATA\victory-rx580"
-New-Item -ItemType Directory -Force $dir | Out-Null
-$skip = "$dir\skip.txt"
-$bvhBad = '^(023439f44041b689|1a77e876755eff12|207bf7d2f14a87e6|2cb480030989538a|3cf39f4495b908d0|409e2cddc90b6d0d|4518151afe8c6c09|60b09004fef7f2f1|64fe9fa3cb71d57f|6b39336022e5e663|71ab19b0a4669299|75bd00da58a1615c|77edaab306206e9a|81dc252c4d183e30|822e62ded676ef45|827b309e779552d7|82a2ad6d07417d36|878933b499cfa14d|8f9eb68d0c6dd5cf|904e7a51e3fab26c|90a0692af4320129|952fd529dd779b27|96d1ef386a0ddcfb|9db486cee396e315|9ffcaff533995118|a567b9ef845fb680|aff8936db59182b7|b5a672a450b321e2|b8e420aac4197681|c7213dc64c67638b|c7aef9c89f12051f|c968414adaaeb93d|ca2c77616107b128|cb90a66c7fe122aa|cd34b8dd52ee5c0c|ced45910ad577dcb|d28b4922384831fe|d3022ba8427bc72c|dd24ff46af3ae6ee|e06a21f3cea46973|f16876929fa64f9f)$'
-$lines = if (Test-Path $skip) { @(Get-Content $skip | Where-Object { $_ -notmatch '^@(texmax|fg|fg_min_fps|veh_cut|small_cull|lod_scale)=' -and $_.Trim() -notmatch $bvhBad }) } else { @() }
-Set-Content $skip (@('@texmax=1024') + $lines)
+$stateDir = "$env:LOCALAPPDATA\victory-rx580"
+New-Item -ItemType Directory -Force $stateDir | Out-Null
 
-$modMenuPath = "$dir\modmenu.json"
-$menuObj = if (Test-Path $modMenuPath) { Get-Content $modMenuPath -Raw | ConvertFrom-Json } else { [PSCustomObject]@{} }
-if (-not $menuObj.Val) { $menuObj | Add-Member -NotePropertyName Val -NotePropertyValue ([PSCustomObject]@{}) -ErrorAction SilentlyContinue }
-if (-not $menuObj.Done) { $menuObj | Add-Member -NotePropertyName Done -NotePropertyValue @() -ErrorAction SilentlyContinue }
-$menuObj.Val | Add-Member -NotePropertyName w_vehicles -NotePropertyValue 0 -Force
-$menuObj.Val | Add-Member -NotePropertyName w_objects -NotePropertyValue 0 -Force
-$menuObj.Val | Add-Member -NotePropertyName w_skyline -NotePropertyValue 0 -Force
-$menuObj.Val | Add-Member -NotePropertyName w_lights -NotePropertyValue 0 -Force
-$menuObj.Val | Add-Member -NotePropertyName w_groupb -NotePropertyValue 0 -Force
-$menuObj.Val | Add-Member -NotePropertyName w_groupd -NotePropertyValue 0 -Force
-$menuObj.Val | Add-Member -NotePropertyName w_groupe -NotePropertyValue 0 -Force
-if ($menuObj.Done -notcontains 'bvhskin_removed_033') { $menuObj.Done = @($menuObj.Done) + 'bvhskin_removed_033' }
-$menuObj | ConvertTo-Json -Depth 5 | Set-Content $modMenuPath
+$skipFile = "$stateDir\skip.txt"
+$safeSkips = @(
+    '@texmax=1024',
+    '@veh_cut=4.0',
+    '@lod_scale=1.0',
+    '@small_cull=0.0',
+    '%0'
+)
+foreach ($k in 'sptrace', 'sprays', 'spfilter', 'spinject', 'killfx') {
+    $f = "$destDir\rx580\skip\skip_$k.txt"
+    if (Test-Path $f) { $safeSkips += Get-Content $f }
+}
+Set-Content -Path $skipFile -Value $safeSkips -Force
+
+$modMenuPath = "$stateDir\modmenu.json"
+$menuObj = [PSCustomObject]@{
+    Val = [PSCustomObject]@{
+        w_vehicles = 0
+        w_objects = 0
+        w_skyline = 0
+        w_lights = 0
+        w_groupb = 0
+        w_groupd = 0
+        w_groupe = 0
+    }
+    Skip = [PSCustomObject]@{
+        sptrace = $true
+        sprays = $true
+        spfilter = $true
+        spinject = $true
+        killfx = $true
+    }
+    Rate = [PSCustomObject]@{}
+    Done = @('bvhskin_removed_033')
+}
+$menuObj | ConvertTo-Json -Depth 5 | Set-Content -Path $modMenuPath -Force
 
 Set-Location $destDir
 Remove-Item Env:VICTORY_IGPU_FG -ErrorAction SilentlyContinue
@@ -103,4 +131,4 @@ $env:VICTORY_FLOOR_GLOSS_FIX = "1"
 $env:VICTORY_AMBIENT_SAFE = "1"
 $env:VICTORY_UI_PLANE_FALLBACK = "1"
 $env:VICTORY_AUDIO = "off"
-& .\mypc\run_mypc.ps1 -GameDir "F:\Games\Grand Theft Auto VI\game" -Profile .\mypc\profiles\rx570-4gb.json -SkipPreset aggressive -NoWatchdog
+& .\mypc\run_mypc.ps1 -GameDir "F:\Games\Grand Theft Auto VI\game" -Profile .\mypc\profiles\rx570-4gb.json -KeepQuality -NoWatchdog
