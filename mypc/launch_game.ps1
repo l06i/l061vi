@@ -71,6 +71,8 @@ $safeSkips = @(
     '@veh_cut=3.0',
     '@small_cull=3.5',
     '@lod_scale=0.1',
+    '@pipewait=50',
+    '@nonlasting_wait=50',
     '%0'
 )
 foreach ($k in 'sptrace', 'sprays', 'spfilter', 'spinject', 'killfx', 'cableshadow', 'fogvol', 'cloudbake', 'farshadow', 'rt') {
@@ -135,5 +137,6 @@ $env:VICTORY_TRIM_BACKOFF = "1"
 $env:VICTORY_FLOOR_GLOSS_FIX = "1"
 $env:VICTORY_AMBIENT_SAFE = "1"
 $env:VICTORY_UI_PLANE_FALLBACK = "1"
+$env:VICTORY_LASTING_WAIT_MS = "50"
 $env:VICTORY_AUDIO = "off"
 & .\mypc\run_mypc.ps1 -GameDir "F:\Games\Grand Theft Auto VI\game" -Profile .\mypc\profiles\rx570-4gb.json -NoWatchdog
