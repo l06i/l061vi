@@ -36,33 +36,30 @@ $storageDirs = @(
 foreach ($dir in $storageDirs) {
     New-Item -ItemType Directory -Force $dir | Out-Null
     $cfg = "$dir\settings.xml"
-    if (-not (Test-Path $cfg)) {
-        @'
+    @'
 <?xml version="1.0" encoding="UTF-8"?>
 <Settings>
   <video>
     <CityDensity value="0.000000" />
     <PedVarietyMultiplier value="0.000000" />
     <VehicleVarietyMultiplier value="0.000000" />
+    <VehicleDensityMultiplier value="0.000000" />
+    <PedDensityMultiplier value="0.000000" />
+    <PedDensity value="0.000000" />
+    <VehicleDensity value="0.000000" />
   </video>
   <graphics>
     <CityDensity value="0.000000" />
     <PedVarietyMultiplier value="0.000000" />
     <VehicleVarietyMultiplier value="0.000000" />
-    <LodScale value="0.000000" />
+    <VehicleDensityMultiplier value="0.000000" />
+    <PedDensityMultiplier value="0.000000" />
+    <PedDensity value="0.000000" />
+    <VehicleDensity value="0.000000" />
+    <LodScale value="0.100000" />
   </graphics>
 </Settings>
-'@ | Set-Content $cfg
-    } else {
-        [xml]$xml = Get-Content $cfg -Raw
-        foreach ($tag in 'CityDensity', 'PedVarietyMultiplier', 'VehicleVarietyMultiplier', 'LodScale') {
-            $nodes = $xml.SelectNodes("//$tag")
-            if ($nodes) {
-                foreach ($node in $nodes) { $node.value = '0.000000' }
-            }
-        }
-        $xml.Save($cfg)
-    }
+'@ | Set-Content -Path $cfg -Force
 }
 
 $stateDir = "$env:LOCALAPPDATA\victory-rx580"
@@ -71,12 +68,12 @@ New-Item -ItemType Directory -Force $stateDir | Out-Null
 $skipFile = "$stateDir\skip.txt"
 $safeSkips = @(
     '@texmax=1024',
-    '@veh_cut=4.0',
-    '@lod_scale=1.0',
-    '@small_cull=0.0',
+    '@veh_cut=3.0',
+    '@small_cull=3.5',
+    '@lod_scale=0.1',
     '%0'
 )
-foreach ($k in 'sptrace', 'sprays', 'spfilter', 'spinject', 'killfx') {
+foreach ($k in 'sptrace', 'sprays', 'spfilter', 'spinject', 'killfx', 'cableshadow', 'fogvol', 'cloudbake', 'farshadow', 'rt') {
     $f = "$destDir\rx580\skip\skip_$k.txt"
     if (Test-Path $f) { $safeSkips += Get-Content $f }
 }
@@ -92,6 +89,9 @@ $menuObj = [PSCustomObject]@{
         w_groupb = 0
         w_groupd = 0
         w_groupe = 0
+        veh = 5
+        small = 5
+        lod = 1
     }
     Skip = [PSCustomObject]@{
         sptrace = $true
@@ -99,9 +99,14 @@ $menuObj = [PSCustomObject]@{
         spfilter = $true
         spinject = $true
         killfx = $true
+        cableshadow = $true
+        fogvol = $true
+        cloudbake = $true
+        farshadow = $true
+        rt = $true
     }
     Rate = [PSCustomObject]@{}
-    Done = @('bvhskin_removed_033')
+    Done = @('bvhskin_removed_033', 'risky_off_032')
 }
 $menuObj | ConvertTo-Json -Depth 5 | Set-Content -Path $modMenuPath -Force
 
@@ -131,4 +136,4 @@ $env:VICTORY_FLOOR_GLOSS_FIX = "1"
 $env:VICTORY_AMBIENT_SAFE = "1"
 $env:VICTORY_UI_PLANE_FALLBACK = "1"
 $env:VICTORY_AUDIO = "off"
-& .\mypc\run_mypc.ps1 -GameDir "F:\Games\Grand Theft Auto VI\game" -Profile .\mypc\profiles\rx570-4gb.json -KeepQuality -NoWatchdog
+& .\mypc\run_mypc.ps1 -GameDir "F:\Games\Grand Theft Auto VI\game" -Profile .\mypc\profiles\rx570-4gb.json -NoWatchdog
