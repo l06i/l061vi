@@ -67,15 +67,16 @@ New-Item -ItemType Directory -Force $stateDir | Out-Null
 
 $skipFile = "$stateDir\skip.txt"
 $safeSkips = @(
-    '@texmax=1024',
+    '@texmax=512',
     '@veh_cut=3.0',
     '@small_cull=3.5',
     '@lod_scale=0.1',
+    '@shade=0',
     '@pipewait=50',
     '@nonlasting_wait=50',
     '%0'
 )
-foreach ($k in 'sptrace', 'sprays', 'spfilter', 'spinject', 'killfx', 'cableshadow', 'fogvol', 'cloudbake', 'farshadow', 'rt') {
+foreach ($k in 'fog', 'cableshadow', 'fogvol', 'cloudbake', 'farshadow', 'rt', 'killfx', 'sptrace', 'sprays') {
     $f = "$destDir\rx580\skip\skip_$k.txt"
     if (Test-Path $f) { $safeSkips += Get-Content $f }
 }
@@ -94,18 +95,30 @@ $menuObj = [PSCustomObject]@{
         veh = 5
         small = 5
         lod = 1
+        texmax = 2
+        shade = 0
+        treeq = 0
+        impq = 0
     }
     Skip = [PSCustomObject]@{
-        sptrace = $true
-        sprays = $true
-        spfilter = $true
-        spinject = $true
-        killfx = $true
+        fog = $true
         cableshadow = $true
         fogvol = $true
         cloudbake = $true
         farshadow = $true
         rt = $true
+        killfx = $true
+        sptrace = $true
+        sprays = $true
+        spfilter = $false
+        spinject = $false
+        probegather = $false
+        probes = $false
+        refl = $false
+        dof = $false
+        water = $false
+        shadow = $false
+        ao = $false
     }
     Rate = [PSCustomObject]@{}
     Done = @('bvhskin_removed_033', 'risky_off_032')
@@ -121,6 +134,7 @@ $env:VICTORY_DSTORAGE_WORKERS = "8"
 $env:VICTORY_MAP_THREADS = "8"
 $env:VICTORY_TEXTURE_DROP_MIPS = "1"
 $env:VICTORY_OUTPUT = "1280x720"
+$env:VICTORY_RENDER_SCALE = "0.5"
 $env:VICTORY_VRAM_4GB_GUARD = "1"
 $env:VICTORY_TABLES_FAST = "1"
 $env:VICTORY_PLACED_BUF_FAST = "1"
