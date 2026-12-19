@@ -1,0 +1,150 @@
+$destDir = "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5-win-x64"
+$zipPath = "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5-win-x64.zip"
+$url = "https://github.com/l06i/l061vi/releases/download/mypc-v0.3.5/OldWolf-mypc-v0.3.5-win-x64.zip"
+
+$foundExe = $null
+foreach ($p in @(
+    "$destDir\target\release\victory.exe",
+    "$destDir\victory.exe",
+    "$PSScriptRoot\..\target\release\victory.exe",
+    "$PSScriptRoot\..\victory.exe",
+    ".\target\release\victory.exe",
+    ".\victory.exe",
+    "$env:USERPROFILE\Downloads\OldWolf-rx580-simo\victory.exe",
+    "C:\Games\OldWolf\victory.exe"
+)) {
+    if (Test-Path $p) { $foundExe = (Resolve-Path $p).Path; break }
+}
+
+if (-not $foundExe) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    if (-not (Test-Path $zipPath) -or ((Get-Item $zipPath).Length -lt 10MB)) {
+        Write-Host "Downloading Old Wolf v0.3.5..." -ForegroundColor Cyan
+        Invoke-WebRequest -Uri $url -OutFile $zipPath -UseBasicParsing
+    }
+    if (-not (Test-Path $destDir)) {
+        Write-Host "Extracting Old Wolf v0.3.5..." -ForegroundColor Cyan
+        Expand-Archive -Path $zipPath -DestinationPath $destDir -Force
+    }
+    foreach ($cand in @("$destDir\target\release\victory.exe", "$destDir\victory.exe")) {
+        if (Test-Path $cand) { $foundExe = (Resolve-Path $cand).Path; break }
+    }
+}
+
+$exeDir = Split-Path $foundExe -Parent
+$root = if (Test-Path "$PSScriptRoot\run_mypc.ps1") { (Resolve-Path "$PSScriptRoot\..").Path }
+        elseif (Test-Path "$exeDir\..\..\rx580") { (Resolve-Path "$exeDir\..\..").Path }
+        else { $destDir }
+
+Get-ChildItem -Path $root -Filter "*.exe" -Recurse -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
+Get-ChildItem -Path $root -Filter "*.dll" -Recurse -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
+
+$targetD3D12 = "$exeDir\D3D12"
+if (-not (Test-Path "$targetD3D12\D3D12Core.dll") -and -not (Test-Path "$exeDir\D3D12Core.dll")) {
+    $d3d12 = Get-ChildItem -Path "$env:USERPROFILE\Downloads", "C:\Games", $root -Filter "D3D12Core.dll" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($d3d12) {
+        New-Item -ItemType Directory -Force $targetD3D12 | Out-Null
+        Copy-Item (Split-Path $d3d12.FullName -Parent)\* $targetD3D12 -Recurse -Force
+    }
+}
+
+$gameDir = "F:\Games\Grand Theft Auto VI\game"
+if (-not (Test-Path "$gameDir\game_scarlett_master.exe")) {
+    if (Test-Path "F:\Games\Grand Theft Auto VI\game_scarlett_master.exe") {
+        $gameDir = "F:\Games\Grand Theft Auto VI"
+    }
+}
+
+$stateDir = "$env:LOCALAPPDATA\victory-rx580"
+New-Item -ItemType Directory -Force $stateDir | Out-Null
+
+$skipFile = "$stateDir\skip.txt"
+if (Test-Path $skipFile) { (Get-Item $skipFile).IsReadOnly = $false }
+$safeSkips = @(
+    '@texmax=1024',
+    '%0'
+)
+$skipDir = "$root\rx580\skip"
+if (Test-Path $skipDir) {
+    foreach ($k in 'sptrace', 'sprays', 'spfilter', 'spinject', 'killfx', 'cableshadow') {
+        $f = "$skipDir\skip_$k.txt"
+        if (Test-Path $f) { $safeSkips += Get-Content $f }
+    }
+}
+Set-Content -Path $skipFile -Value $safeSkips -Force
+
+$modMenuPath = "$stateDir\modmenu.json"
+if (Test-Path $modMenuPath) {
+    Remove-Item $modMenuPath -Force -ErrorAction SilentlyContinue
+}
+
+foreach ($sDir in @(
+    "$env:LOCALAPPDATA\victory\data\7952987A\storage",
+    "$env:LOCALAPPDATA\OldWolf\data-simo\7952987A\storage"
+)) {
+    $cfg = "$sDir\settings.xml"
+    if (Test-Path $cfg) {
+        Remove-Item $cfg -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Remove-Item Env:VICTORY_LASTING_WAIT_MS -ErrorAction SilentlyContinue
+Remove-Item Env:VICTORY_PIPEWAIT_MS -ErrorAction SilentlyContinue
+Remove-Item Env:VICTORY_RENDER_SCALE -ErrorAction SilentlyContinue
+
+$env:VICTORY_OUTPUT = "1280x720"
+$env:VICTORY_UPSCALER = "6"
+$env:VICTORY_TEXTURE_POOL = "1"
+$env:VICTORY_TEXTURE_OVERFLOW_L0 = "1"
+$env:VICTORY_RESIDENCY = "1"
+$env:VICTORY_L0_MAX_MB = "2048"
+$env:VICTORY_DSTORAGE_STAGING_MB = "256"
+$env:VICTORY_DSTORAGE_FILE_READS = "8"
+$env:VICTORY_DSTORAGE_WORKERS = "8"
+$env:VICTORY_MAP_THREADS = "8"
+$env:VICTORY_TEXTURE_DROP_MIPS = "1"
+$env:VICTORY_VRAM_4GB_GUARD = "1"
+$env:VICTORY_TABLES_FAST = "1"
+$env:VICTORY_PLACED_BUF_FAST = "1"
+$env:VICTORY_CLAMP_FITS = "1"
+$env:VICTORY_HALF_SHADOW = "1"
+$env:VICTORY_VRS_TIER1 = "1"
+$env:VICTORY_AMBIENT_FAST = "1"
+$env:VICTORY_COMING_AT_SUBMIT = "1"
+$env:VICTORY_STREAM_LOW = "1"
+$env:VICTORY_TEX_HASH_ONCE = "1"
+$env:VICTORY_TEX_TURN_SPREAD = "1"
+$env:VICTORY_SWEEP_CURSOR_FIX = "1"
+$env:VICTORY_TRIM_BACKOFF = "1"
+$env:VICTORY_FLOOR_GLOSS_FIX = "1"
+$env:VICTORY_AMBIENT_SAFE = "1"
+$env:VICTORY_UI_PLANE_FALLBACK = "1"
+$env:VICTORY_AUDIO = "off"
+$env:VICTORY_SKIP_FILE = $skipFile
+
+$menuExe = "$root\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe"
+if (Test-Path $menuExe) {
+    Unblock-File -Path $menuExe -ErrorAction SilentlyContinue
+    Start-Process $menuExe
+}
+
+$runScript = if (Test-Path "$root\mypc\run_mypc.ps1") { "$root\mypc\run_mypc.ps1" }
+             elseif (Test-Path "$PSScriptRoot\run_mypc.ps1") { "$PSScriptRoot\run_mypc.ps1" }
+             else { ".\mypc\run_mypc.ps1" }
+
+$profileJson = if (Test-Path "$root\mypc\profiles\rx570-4gb.json") { "$root\mypc\profiles\rx570-4gb.json" }
+               elseif (Test-Path "$PSScriptRoot\profiles\rx570-4gb.json") { "$PSScriptRoot\profiles\rx570-4gb.json" }
+               else { ".\mypc\profiles\rx570-4gb.json" }
+
+Set-Location $root
+Write-Host "Launching Old Wolf v0.3.5..." -ForegroundColor Green
+Write-Host "Binary: $foundExe" -ForegroundColor Green
+Write-Host "Game:   $gameDir" -ForegroundColor Green
+
+if (Test-Path $runScript) {
+    & $runScript -GameDir $gameDir -Profile $profileJson -Exe $foundExe -NoWatchdog
+} else {
+    $gameExe = if (Test-Path "$gameDir\game_scarlett_master.exe") { "$gameDir\game_scarlett_master.exe" } else { $gameDir }
+    Set-Location $exeDir
+    & $foundExe run --execute --console series-s $gameExe
+}
