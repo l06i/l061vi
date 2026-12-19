@@ -173,6 +173,36 @@ $menuObj = [PSCustomObject]@{
 }
 $menuObj | ConvertTo-Json -Depth 5 | Set-Content -Path $modMenuPath -Force
 
+$menuExe = $null
+foreach ($m in @(
+    "$exeDir\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe",
+    "$exeDir\..\..\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe",
+    "$root\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe",
+    "$destDir\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe",
+    "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5-win-x64\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe",
+    "$env:USERPROFILE\Downloads\OldWolf-rx580-simo\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe",
+    "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5.1-win-x64\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe",
+    "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5.2-win-x64\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe"
+)) {
+    if (Test-Path $m) { $menuExe = (Resolve-Path $m).Path; break }
+}
+if (-not $menuExe) {
+    $mFound = Get-ChildItem -Path "$env:USERPROFILE\Downloads", "$destDir", "$exeDir" -Filter "modmenu.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($mFound) { $menuExe = $mFound.FullName }
+}
+if (-not $menuExe -and (Test-Path "$root\rx580\modmenu") -and (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+    & dotnet build "$root\rx580\modmenu" -c Release | Out-Null
+    if (Test-Path "$root\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe") {
+        $menuExe = (Resolve-Path "$root\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe").Path
+    }
+}
+if ($menuExe) {
+    Unblock-File -Path $menuExe -ErrorAction SilentlyContinue
+    Start-Process $menuExe
+    Write-Host "Mod menu started: $menuExe" -ForegroundColor Green
+    Write-Host "Press F8, Numpad 0, or top-row 0 in-game to toggle the menu" -ForegroundColor Yellow
+}
+
 Remove-Item Env:VICTORY_IGPU_FG -ErrorAction SilentlyContinue
 Remove-Item Env:VICTORY_IGPU_FG_DEVICE -ErrorAction SilentlyContinue
 Remove-Item Env:VICTORY_LASTING_WAIT_MS -ErrorAction SilentlyContinue
