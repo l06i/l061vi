@@ -26,6 +26,10 @@ if (-not $foundExe) {
 $exeDir = Split-Path $foundExe -Parent
 $root = if (Test-Path "$exeDir\..\..\rx580") { (Resolve-Path "$exeDir\..\..").Path } else { $exeDir }
 
+Get-Process victory, modmenu -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+Unblock-File -Path $foundExe -ErrorAction SilentlyContinue
+
 $targetD3D12 = "$exeDir\D3D12"
 if (-not (Test-Path "$targetD3D12\D3D12Core.dll")) {
     $d3d12 = Get-ChildItem -Path "$env:USERPROFILE\Downloads", "C:\Games" -Filter "D3D12Core.dll" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -34,12 +38,23 @@ if (-not (Test-Path "$targetD3D12\D3D12Core.dll")) {
         Copy-Item (Split-Path $d3d12.FullName -Parent)\* $targetD3D12 -Recurse -Force
     }
 }
+Get-ChildItem -Path $targetD3D12 -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
 
-$gameDir = "F:\Games\Grand Theft Auto VI\game"
-if (-not (Test-Path "$gameDir\game_scarlett_master.exe")) {
-    if (Test-Path "F:\Games\Grand Theft Auto VI\game_scarlett_master.exe") {
-        $gameDir = "F:\Games\Grand Theft Auto VI"
-    }
+$gameExe = $null
+foreach ($c in @(
+    "F:\Games\Grand Theft Auto VI\game\game_scarlett_master.exe",
+    "F:\Games\Grand Theft Auto VI\game_scarlett_master.exe",
+    "D:\Games\Grand Theft Auto VI\game\game_scarlett_master.exe",
+    "D:\Games\Grand Theft Auto VI\game_scarlett_master.exe",
+    "E:\Games\Grand Theft Auto VI\game\game_scarlett_master.exe",
+    "E:\Games\Grand Theft Auto VI\game_scarlett_master.exe",
+    "C:\Games\Grand Theft Auto VI\game\game_scarlett_master.exe",
+    "C:\Games\Grand Theft Auto VI\game_scarlett_master.exe"
+)) {
+    if (Test-Path $c) { $gameExe = (Resolve-Path $c).Path; break }
+}
+if (-not $gameExe) {
+    $gameExe = "F:\Games\Grand Theft Auto VI\game\game_scarlett_master.exe"
 }
 
 $storageDirs = @(
@@ -49,6 +64,9 @@ $storageDirs = @(
 foreach ($dir in $storageDirs) {
     New-Item -ItemType Directory -Force $dir | Out-Null
     $cfg = "$dir\settings.xml"
+    if (Test-Path $cfg) {
+        (Get-Item $cfg).IsReadOnly = $false
+    }
     @'
 <?xml version="1.0" encoding="UTF-8"?>
 <Settings>
@@ -79,6 +97,9 @@ $stateDir = "$env:LOCALAPPDATA\victory-rx580"
 New-Item -ItemType Directory -Force $stateDir | Out-Null
 
 $skipFile = "$stateDir\skip.txt"
+if (Test-Path $skipFile) {
+    (Get-Item $skipFile).IsReadOnly = $false
+}
 $safeSkips = @(
     '@texmax=512',
     '@veh_cut=3.0',
@@ -98,6 +119,9 @@ if (Test-Path "$root\rx580\skip") {
 Set-Content -Path $skipFile -Value $safeSkips -Force
 
 $modMenuPath = "$stateDir\modmenu.json"
+if (Test-Path $modMenuPath) {
+    (Get-Item $modMenuPath).IsReadOnly = $false
+}
 $menuObj = [PSCustomObject]@{
     Val = [PSCustomObject]@{
         w_vehicles = 0
@@ -213,6 +237,6 @@ $patch = @(
 $env:VICTORY_PATCH = $patch -join ','
 
 Set-Location $exeDir
-Write-Host "Launching Old Wolf from $foundExe" -ForegroundColor Green
-Write-Host "Game directory: $gameDir" -ForegroundColor Green
-& $foundExe run --execute --console series-s $gameDir
+Write-Host "Launching Old Wolf from: $foundExe" -ForegroundColor Green
+Write-Host "Target executable: $gameExe" -ForegroundColor Green
+& $foundExe run --execute --console series-s $gameExe
