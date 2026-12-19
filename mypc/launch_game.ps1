@@ -111,7 +111,7 @@ $safeSkips = @(
     '%0'
 )
 if (Test-Path "$root\rx580\skip") {
-    foreach ($k in 'fog', 'cableshadow', 'fogvol', 'cloudbake', 'farshadow', 'rt', 'killfx', 'sptrace', 'sprays') {
+    foreach ($k in 'sptrace', 'sprays', 'spfilter', 'spinject', 'killfx', 'cableshadow') {
         $f = "$root\rx580\skip\skip_$k.txt"
         if (Test-Path $f) { $safeSkips += Get-Content $f }
     }
@@ -140,17 +140,17 @@ $menuObj = [PSCustomObject]@{
         impq = 0
     }
     Skip = [PSCustomObject]@{
-        fog = $true
+        fog = $false
         cableshadow = $true
-        fogvol = $true
-        cloudbake = $true
-        farshadow = $true
-        rt = $true
+        fogvol = $false
+        cloudbake = $false
+        farshadow = $false
+        rt = $false
         killfx = $true
         sptrace = $true
         sprays = $true
-        spfilter = $false
-        spinject = $false
+        spfilter = $true
+        spinject = $true
         probegather = $false
         probes = $false
         refl = $false
@@ -164,19 +164,60 @@ $menuObj = [PSCustomObject]@{
 }
 $menuObj | ConvertTo-Json -Depth 5 | Set-Content -Path $modMenuPath -Force
 
-$menuExe = "$root\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe"
-if (Test-Path $menuExe) { Start-Process $menuExe }
-
 Remove-Item Env:VICTORY_IGPU_FG -ErrorAction SilentlyContinue
 Remove-Item Env:VICTORY_IGPU_FG_DEVICE -ErrorAction SilentlyContinue
-$env:VICTORY_DSTORAGE_STAGING_MB = "256"
-$env:VICTORY_DSTORAGE_FILE_READS = "8"
-$env:VICTORY_DSTORAGE_WORKERS = "8"
-$env:VICTORY_MAP_THREADS = "8"
-$env:VICTORY_TEXTURE_DROP_MIPS = "1"
+Remove-Item Env:VICTORY_LASTING_WAIT_MS -ErrorAction SilentlyContinue
+Remove-Item Env:VICTORY_RENDER_SCALE -ErrorAction SilentlyContinue
+
 $env:VICTORY_OUTPUT = "1280x720"
-$env:VICTORY_RENDER_SCALE = "0.5"
+$env:VICTORY_UPSCALER = "6"
+$env:VICTORY_PANEL = "1"
+$env:VICTORY_AMBIENT = "1"
+$env:VICTORY_AMBIENT_FLOOR = "0.15"
+$env:VICTORY_SKIP_CLEAR = "1"
+$env:VICTORY_SKIP_MOVIES = "1"
+$env:VICTORY_PROCESS_PRIORITY = "normal"
+
+$env:VICTORY_RESIDENCY = "1"
+$env:VICTORY_RESIDENCY_LIMITED = "1"
+$env:VICTORY_LEVELS_ON_DEMAND = "0"
+$env:VICTORY_TEXTURE_POOL = "1"
+$env:VICTORY_POOL_BLOCK_MB = "16"
+$env:VICTORY_POOL_SPARE_BLOCKS = "4"
+$env:VICTORY_POOL_STAGING_BLOCKS = "2"
+$env:VICTORY_RIPE_BLOCKS = "2"
+$env:VICTORY_TEXTURE_KEEP = "2"
+$env:VICTORY_TEXTURE_OVERFLOW_L0 = "1"
+$env:VICTORY_L0_MAX_MB = "2048"
+$env:VICTORY_CARD_ROOM_FOR_TARGETS_MB = "384"
+$env:VICTORY_CARD_ROOM_FOR_BUFFERS = "64"
+$env:VICTORY_CARD_BUFFERS_MB = "128"
+$env:VICTORY_CARD_BUFFERS_MIN_MB = "1"
+$env:VICTORY_BAKE_TEXTURES_MS = "8000"
+$env:VICTORY_TEXTURE_NO_WAIT = "1"
 $env:VICTORY_VRAM_4GB_GUARD = "1"
+$env:VICTORY_TEXTURE_DROP_MIPS = "1"
+
+$env:VICTORY_RELAY = "1"
+$env:VICTORY_CARD_STEPS = "2"
+$env:VICTORY_FILL_TITLE = "1"
+$env:VICTORY_WIDE_BACK = "1"
+$env:VICTORY_CARD_REHASH_RUNS = "1"
+$env:VICTORY_JOIN_COPIES = "1"
+$env:VICTORY_INDIRECT_WINDOW = "1"
+$env:VICTORY_RELAY_COPY = "1"
+$env:VICTORY_PLACED_ORDER = "1"
+$env:VICTORY_INDIRECT_BATCH = "2"
+$env:VICTORY_MESH_BATCH = "8"
+$env:VICTORY_MESH_SLOT_MB = "32"
+$env:VICTORY_JOIN_PARTS = "16"
+$env:VICTORY_CARD_AWAKE = "0"
+
+$env:VICTORY_TITLE_HIGHEST = "-1"
+$env:VICTORY_THIN = "1"
+$env:VICTORY_PIPELINE_BOOK = "1"
+$env:VICTORY_CPU_PROFILE = "1"
+
 $env:VICTORY_TABLES_FAST = "1"
 $env:VICTORY_PLACED_BUF_FAST = "1"
 $env:VICTORY_CLAMP_FITS = "1"
@@ -192,14 +233,19 @@ $env:VICTORY_TRIM_BACKOFF = "1"
 $env:VICTORY_FLOOR_GLOSS_FIX = "1"
 $env:VICTORY_AMBIENT_SAFE = "1"
 $env:VICTORY_UI_PLANE_FALLBACK = "1"
-$env:VICTORY_LASTING_WAIT_MS = "50"
+
+$env:VICTORY_DSTORAGE_STAGING_MB = "256"
+$env:VICTORY_DSTORAGE_FILE_READS = "8"
+$env:VICTORY_DSTORAGE_WORKERS = "8"
+$env:VICTORY_MAP_THREADS = "8"
+
 $env:VICTORY_AUDIO = "off"
 $env:VICTORY_SKIP_FILE = $skipFile
 
 $patch = @(
     '0x28d0d60=31c0c3:ffc9f7c1f7ffffff0f94c0c3',
     '0x1c9bea0=31c085c9b980000000c605c48b8b0601909090c4e279f7c9890582578b0683c007890d61578b0689055f578b06c3:31c085c9b980000000c605c48b8b06010f9fc0c4e279f7c9890582578b0683c007890d61578b0689055f578b06c3',
-    '0x224360a=b8cdcccc3d8905ebabf107c5f96ec090:c5fa1086d4000000c5fa1105e6abf107',
+    '0x224360a=b8cdcc4c3d8905ebabf107c5f96ec090:c5fa1086d4000000c5fa1105e6abf107',
     '0x2243651=c705f161600400006040909090909090:c5fa10860c010000c5fa1105eb616004',
     '0x2243720=c70526d1d9060000c03f909090:c5fa108684010000e813bcca03',
     '0x1df504d=c5f81105af913608:c5f81105ab913608',
@@ -240,3 +286,11 @@ Set-Location $exeDir
 Write-Host "Launching Old Wolf from: $foundExe" -ForegroundColor Green
 Write-Host "Target executable: $gameExe" -ForegroundColor Green
 & $foundExe run --execute --console series-s $gameExe
+$exitCode = $LASTEXITCODE
+if ($exitCode -ne 0) {
+    $crashLog = Get-ChildItem -Path "$env:LOCALAPPDATA\victory", "$env:LOCALAPPDATA\OldWolf" -Filter "crashes.log" -Recurse -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($crashLog -and (Test-Path $crashLog.FullName)) {
+        Write-Host "Crash log ($($crashLog.FullName)):" -ForegroundColor Red
+        Get-Content $crashLog.FullName -Tail 20
+    }
+}
