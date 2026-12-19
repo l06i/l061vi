@@ -1,32 +1,45 @@
-$destDir = "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5.1-win-x64"
-$zipPath = "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5.1-win-x64.zip"
-$url = "https://github.com/l06i/l061vi/releases/download/mypc-v0.3.5.1/OldWolf-mypc-v0.3.5.1-win-x64.zip"
+$foundExe = $null
+foreach ($p in @(
+    ".\target\release\victory.exe",
+    ".\victory.exe",
+    "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5.1-win-x64\target\release\victory.exe",
+    "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5.2-win-x64\target\release\victory.exe",
+    "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.1.0-win-x64\target\release\victory.exe",
+    "$env:USERPROFILE\Downloads\OldWolf-rx580-simo\victory.exe",
+    "C:\Games\OldWolf\victory.exe"
+)) {
+    if (Test-Path $p) { $foundExe = (Resolve-Path $p).Path; break }
+}
 
-if (-not (Test-Path $destDir)) {
-    if (-not (Test-Path $zipPath)) {
-        Invoke-WebRequest -Uri $url -OutFile $zipPath
+if (-not $foundExe) {
+    $destDir = "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5.1-win-x64"
+    $zipPath = "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5.1-win-x64.zip"
+    $url = "https://github.com/l06i/l061vi/releases/download/mypc-v0.3.5.1/OldWolf-mypc-v0.3.5.1-win-x64.zip"
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    if (-not (Test-Path $zipPath) -or ((Get-Item $zipPath).Length -lt 10MB)) {
+        Invoke-WebRequest -Uri $url -OutFile $zipPath -UseBasicParsing
     }
     Expand-Archive -Path $zipPath -DestinationPath $destDir -Force
+    $foundExe = "$destDir\target\release\victory.exe"
 }
 
-$oldFolder = "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.1.0-win-x64"
-if (Test-Path $oldFolder) {
-    Get-ChildItem -Path $oldFolder -Filter "D3D12*" -Recurse | ForEach-Object {
-        $rel = $_.FullName.Substring($oldFolder.Length)
-        $target = "$destDir$rel"
-        $targetParent = Split-Path -Parent $target
-        if (-not (Test-Path $targetParent)) { New-Item -ItemType Directory -Force $targetParent | Out-Null }
-        if (-not (Test-Path $target)) { Copy-Item $_.FullName $target -Force }
+$exeDir = Split-Path $foundExe -Parent
+$root = if (Test-Path "$exeDir\..\..\rx580") { (Resolve-Path "$exeDir\..\..").Path } else { $exeDir }
+
+$targetD3D12 = "$exeDir\D3D12"
+if (-not (Test-Path "$targetD3D12\D3D12Core.dll")) {
+    $d3d12 = Get-ChildItem -Path "$env:USERPROFILE\Downloads", "C:\Games" -Filter "D3D12Core.dll" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($d3d12) {
+        New-Item -ItemType Directory -Force $targetD3D12 | Out-Null
+        Copy-Item (Split-Path $d3d12.FullName -Parent)\* $targetD3D12 -Recurse -Force
     }
 }
 
-$targetRun = "$destDir\mypc\run_mypc.ps1"
-if (Test-Path $targetRun) {
-    $c = Get-Content $targetRun -Raw
-    $c = $c -replace "'bvhskin',?\s*", ""
-    $c = $c -replace "@small_cull=7\.0", ""
-    $c = $c -replace "@lod_scale=0\.05", ""
-    Set-Content -Path $targetRun -Value $c -Force
+$gameDir = "F:\Games\Grand Theft Auto VI\game"
+if (-not (Test-Path "$gameDir\game_scarlett_master.exe")) {
+    if (Test-Path "F:\Games\Grand Theft Auto VI\game_scarlett_master.exe") {
+        $gameDir = "F:\Games\Grand Theft Auto VI"
+    }
 }
 
 $storageDirs = @(
@@ -76,9 +89,11 @@ $safeSkips = @(
     '@nonlasting_wait=50',
     '%0'
 )
-foreach ($k in 'fog', 'cableshadow', 'fogvol', 'cloudbake', 'farshadow', 'rt', 'killfx', 'sptrace', 'sprays') {
-    $f = "$destDir\rx580\skip\skip_$k.txt"
-    if (Test-Path $f) { $safeSkips += Get-Content $f }
+if (Test-Path "$root\rx580\skip") {
+    foreach ($k in 'fog', 'cableshadow', 'fogvol', 'cloudbake', 'farshadow', 'rt', 'killfx', 'sptrace', 'sprays') {
+        $f = "$root\rx580\skip\skip_$k.txt"
+        if (Test-Path $f) { $safeSkips += Get-Content $f }
+    }
 }
 Set-Content -Path $skipFile -Value $safeSkips -Force
 
@@ -125,7 +140,9 @@ $menuObj = [PSCustomObject]@{
 }
 $menuObj | ConvertTo-Json -Depth 5 | Set-Content -Path $modMenuPath -Force
 
-Set-Location $destDir
+$menuExe = "$root\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe"
+if (Test-Path $menuExe) { Start-Process $menuExe }
+
 Remove-Item Env:VICTORY_IGPU_FG -ErrorAction SilentlyContinue
 Remove-Item Env:VICTORY_IGPU_FG_DEVICE -ErrorAction SilentlyContinue
 $env:VICTORY_DSTORAGE_STAGING_MB = "256"
@@ -153,4 +170,49 @@ $env:VICTORY_AMBIENT_SAFE = "1"
 $env:VICTORY_UI_PLANE_FALLBACK = "1"
 $env:VICTORY_LASTING_WAIT_MS = "50"
 $env:VICTORY_AUDIO = "off"
-& .\mypc\run_mypc.ps1 -GameDir "F:\Games\Grand Theft Auto VI\game" -Profile .\mypc\profiles\rx570-4gb.json -NoWatchdog
+$env:VICTORY_SKIP_FILE = $skipFile
+
+$patch = @(
+    '0x28d0d60=31c0c3:ffc9f7c1f7ffffff0f94c0c3',
+    '0x1c9bea0=31c085c9b980000000c605c48b8b0601909090c4e279f7c9890582578b0683c007890d61578b0689055f578b06c3:31c085c9b980000000c605c48b8b06010f9fc0c4e279f7c9890582578b0683c007890d61578b0689055f578b06c3',
+    '0x224360a=b8cdcccc3d8905ebabf107c5f96ec090:c5fa1086d4000000c5fa1105e6abf107',
+    '0x2243651=c705f161600400006040909090909090:c5fa10860c010000c5fa1105eb616004',
+    '0x2243720=c70526d1d9060000c03f909090:c5fa108684010000e813bcca03',
+    '0x1df504d=c5f81105af913608:c5f81105ab913608',
+    '0x22436ff=31c990909090:8b8e78010000',
+    '0x2243715=31c990909090:8b8e78010000',
+    '0x22436e9=31c990909090:8a8e7c010000',
+    '0x224370a=31c990909090:8b8e80010000',
+    '0x2243738=31c931d29090909090909090:8b8e800000008b96b8000000',
+    '0x224375c=31c990909090:8b8e6c010000',
+    '0x2243751=31c990909090:8b8ea8000000',
+    '0x22436c7=31c990909090:8b8e94010000',
+    '0x22436d5=31c990909090:8b8e90010000',
+    '0x2243602=31c990:8b4e74',
+    '0x5702764=39c09090:83797400',
+    '0x5b830cf=b80001000090894604b89000000090894608:8b87a00100008946048b87a4010000894608',
+    '0x5b83101=31c990909090:8b8fbc010000',
+    '0x2243767=31c931d29090909090:8b4e608b96d0000000',
+    '0x224361f=31c931d29090909090:8b4e708b9628010000',
+    '0x2243639=31c090909090:8b86b0000000',
+    '0x1a66060=41b90100000090:448b8f8c010000',
+    '0x45f48b=9090909090909090:c5fa5f05457ab605',
+    '0x5705b63=c705cb72dd0200000000:c705cb72dd0204000000',
+    '0x97dc50=b90000000083f800:b90400000083f804',
+    '0xcc146b=c70000004842:c7003d8d3043',
+    '0x1ce8bb7=be0002000083fa03eb0d:be0004000083fa03770d',
+    '0x5ad0b19=31c090909090:8b805c010000',
+    '0x22436f4=31c990909090:8b8e54010000',
+    '0x5ad0a73=31c990909090:8a8e50010000',
+    '0x5ad0a87=31c090909090:8a8659010000',
+    '0x5ad0a66=c5f857c090909090:c5fa1086bc000000',
+    '0x5ad09fd=c5f857c090909090:c5fa1086c4010000',
+    '0xcc1a8c=31c990:8b4868',
+    '0x2243775=31c99090909090:837e68030f9dc1'
+)
+$env:VICTORY_PATCH = $patch -join ','
+
+Set-Location $exeDir
+Write-Host "Launching Old Wolf from $foundExe" -ForegroundColor Green
+Write-Host "Game directory: $gameDir" -ForegroundColor Green
+& $foundExe run --execute --console series-s $gameDir
