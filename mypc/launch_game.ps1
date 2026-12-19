@@ -1,26 +1,35 @@
+$destDir = "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5-win-x64"
+$zipPath = "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5-win-x64.zip"
+$url = "https://github.com/l06i/l061vi/releases/download/mypc-v0.3.5/OldWolf-mypc-v0.3.5-win-x64.zip"
+
 $foundExe = $null
 foreach ($p in @(
-    ".\target\release\victory.exe",
-    ".\victory.exe",
+    "$destDir\target\release\victory.exe",
+    "$destDir\victory.exe",
+    "$env:USERPROFILE\Downloads\OldWolf-rx580-simo\victory.exe",
     "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5.1-win-x64\target\release\victory.exe",
     "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5.2-win-x64\target\release\victory.exe",
     "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.1.0-win-x64\target\release\victory.exe",
-    "$env:USERPROFILE\Downloads\OldWolf-rx580-simo\victory.exe",
+    ".\target\release\victory.exe",
+    ".\victory.exe",
     "C:\Games\OldWolf\victory.exe"
 )) {
     if (Test-Path $p) { $foundExe = (Resolve-Path $p).Path; break }
 }
 
-if (-not $foundExe) {
-    $destDir = "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5.1-win-x64"
-    $zipPath = "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5.1-win-x64.zip"
-    $url = "https://github.com/l06i/l061vi/releases/download/mypc-v0.3.5.1/OldWolf-mypc-v0.3.5.1-win-x64.zip"
+if (-not $foundExe -or ($foundExe -notlike "*mypc-v0.3.5-*")) {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     if (-not (Test-Path $zipPath) -or ((Get-Item $zipPath).Length -lt 10MB)) {
+        Write-Host "Downloading Old Wolf v0.3.5..." -ForegroundColor Cyan
         Invoke-WebRequest -Uri $url -OutFile $zipPath -UseBasicParsing
     }
-    Expand-Archive -Path $zipPath -DestinationPath $destDir -Force
-    $foundExe = "$destDir\target\release\victory.exe"
+    if (-not (Test-Path $destDir)) {
+        Write-Host "Extracting Old Wolf v0.3.5..." -ForegroundColor Cyan
+        Expand-Archive -Path $zipPath -DestinationPath $destDir -Force
+    }
+    foreach ($cand in @("$destDir\target\release\victory.exe", "$destDir\victory.exe")) {
+        if (Test-Path $cand) { $foundExe = (Resolve-Path $cand).Path; break }
+    }
 }
 
 $exeDir = Split-Path $foundExe -Parent
@@ -283,7 +292,7 @@ $patch = @(
 $env:VICTORY_PATCH = $patch -join ','
 
 Set-Location $exeDir
-Write-Host "Launching Old Wolf from: $foundExe" -ForegroundColor Green
+Write-Host "Launching Old Wolf v0.3.5 from: $foundExe" -ForegroundColor Green
 Write-Host "Target executable: $gameExe" -ForegroundColor Green
 & $foundExe run --execute --console series-s $gameExe
 $exitCode = $LASTEXITCODE
