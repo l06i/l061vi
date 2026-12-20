@@ -1,3 +1,5 @@
+Get-Process victory, modmenu -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
 $destDir = "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5-win-x64"
 $zipPath = "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5-win-x64.zip"
 $url = "https://github.com/l06i/l061vi/releases/download/mypc-v0.3.5/OldWolf-mypc-v0.3.5-win-x64.zip"
@@ -142,7 +144,7 @@ Write-Host "Binary: $foundExe" -ForegroundColor Green
 Write-Host "Game:   $gameDir" -ForegroundColor Green
 
 if (Test-Path $runScript) {
-    & $runScript -GameDir $gameDir -Profile $profileJson -Exe $foundExe -NoWatchdog
+    & $runScript -GameDir $gameDir -Profile $profileJson -Exe $foundExe -NoWatchdog -ResetSkips
 } else {
     $gameExe = if (Test-Path "$gameDir\game_scarlett_master.exe") { "$gameDir\game_scarlett_master.exe" } else { $gameDir }
     Set-Location $exeDir
