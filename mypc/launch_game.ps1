@@ -108,6 +108,7 @@ $safeSkips = @(
     '@veh_cut=3.0',
     '@small_cull=3.5',
     '@lod_scale=0.1',
+    '@texmax=512',
     '%0'
 )
 if (Test-Path $skipDir) {
@@ -183,6 +184,7 @@ if (Test-Path $runScript) {
     $c = $c -replace "'sprays',?\s*", ""
     $c = $c -replace "'spfilter',?\s*", ""
     $c = $c -replace "'spinject',?\s*", ""
+    $c = $c -replace "\{\s*1024\s*\}", "{ 512 }"
     Set-Content -Path $runScript -Value $c -Force
 }
 
@@ -191,18 +193,8 @@ Write-Host "Launching Old Wolf v0.3.5..." -ForegroundColor Green
 Write-Host "Binary: $foundExe" -ForegroundColor Green
 Write-Host "Game:   $gameDir" -ForegroundColor Green
 
-$runParams = @(
-    '-GameDir', $gameDir,
-    '-Profile', $profileJson,
-    '-Exe', $foundExe,
-    '-SkipPreset', 'balanced',
-    '-TexMax', '512',
-    '-Sound',
-    '-NoWatchdog'
-)
-
 if (Test-Path $runScript) {
-    & $runScript @runParams
+    & $runScript -GameDir $gameDir -Profile $profileJson -Exe $foundExe -SkipPreset balanced -NoWatchdog -Sound
 } else {
     $gameExe = if (Test-Path "$gameDir\game_scarlett_master.exe") { "$gameDir\game_scarlett_master.exe" } else { $gameDir }
     Set-Location $exeDir
