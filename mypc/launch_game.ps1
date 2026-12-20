@@ -1,15 +1,12 @@
-param(
-    [switch]$Fg,
-    [switch]$NoFg,
-    [int]$FgMultiplier = 2,
-    [ValidateSet('same', 'igpu')][string]$FgDevice = 'same'
-)
-
 $EnableFG = $true
-if ($NoFg.IsPresent) {
+$FgMultiplier = 2
+$FgDevice = "same"
+
+if ($args -contains "-NoFg" -or $args -contains "-NoFrameGen") {
     $EnableFG = $false
-} elseif ($PSBoundParameters.ContainsKey('Fg')) {
-    $EnableFG = $Fg.ToBool()
+}
+if ($args -contains "-Fg" -or $args -contains "-FrameGen") {
+    $EnableFG = $true
 }
 
 Get-Process victory, modmenu -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -27,7 +24,11 @@ New-Item -ItemType Directory -Force $stateDir | Out-Null
 $foundExe = $null
 foreach ($p in @(
     "$destDir\target\release\victory.exe",
-    "$destDir\victory.exe"
+    "$destDir\victory.exe",
+    "$PSScriptRoot\..\target\release\victory.exe",
+    "$PSScriptRoot\..\victory.exe",
+    ".\target\release\victory.exe",
+    ".\victory.exe"
 )) {
     if (Test-Path $p) { $foundExe = (Resolve-Path $p).Path; break }
 }
@@ -45,6 +46,11 @@ if (-not $foundExe) {
     foreach ($cand in @("$destDir\target\release\victory.exe", "$destDir\victory.exe")) {
         if (Test-Path $cand) { $foundExe = (Resolve-Path $cand).Path; break }
     }
+}
+
+if (-not $foundExe) {
+    Write-Host "ERROR: victory.exe could not be found or downloaded." -ForegroundColor Red
+    return
 }
 
 $exeDir = Split-Path $foundExe -Parent
@@ -228,4 +234,5 @@ if ($EnableFG) {
     Write-Host "Frame Gen:  Disabled" -ForegroundColor Yellow
 }
 
-& $foundExe run --execute --console series-s $gameExe
+$runArgs = @('run', '--execute', '--console', 'series-s', $gameExe)
+& $foundExe @runArgs
