@@ -363,7 +363,7 @@ $state = Join-Path $env:LOCALAPPDATA 'victory-rx580'
 New-Item -ItemType Directory -Force $state | Out-Null
 $skipFile = Join-Path $state 'skip.txt'
 $skipDir = "$PSScriptRoot\..\rx580\skip"
-$first = foreach ($k in 'sptrace', 'sprays', 'spfilter', 'spinject', 'killfx', 'cableshadow') { '%0'; Get-Content (Join-Path $skipDir "skip_$k.txt") }
+$first = foreach ($k in 'killfx', 'cableshadow') { '%0'; Get-Content (Join-Path $skipDir "skip_$k.txt") }
 $lines = $null
 if ($SkipPreset) {
     # Presets are starting points, not tested sets: %0 leaves a pass out entirely (can ghost or

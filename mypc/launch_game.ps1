@@ -1,5 +1,11 @@
 Get-Process victory, modmenu -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
+$stateDir = "$env:LOCALAPPDATA\victory-rx580"
+if (Test-Path $stateDir) {
+    Remove-Item $stateDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+New-Item -ItemType Directory -Force $stateDir | Out-Null
+
 $destDir = "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5-win-x64"
 $zipPath = "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5-win-x64.zip"
 $url = "https://github.com/l06i/l061vi/releases/download/mypc-v0.3.5/OldWolf-mypc-v0.3.5-win-x64.zip"
@@ -68,7 +74,7 @@ $safeSkips = @(
 )
 $skipDir = "$root\rx580\skip"
 if (Test-Path $skipDir) {
-    foreach ($k in 'sptrace', 'sprays', 'spfilter', 'spinject', 'killfx', 'cableshadow') {
+    foreach ($k in 'killfx', 'cableshadow') {
         $f = "$skipDir\skip_$k.txt"
         if (Test-Path $f) { $safeSkips += Get-Content $f }
     }
