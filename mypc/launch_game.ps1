@@ -1,23 +1,21 @@
-$EnableFG = $true
-
-if ($args -contains "-NoFg" -or $args -contains "-NoFrameGen") {
-    $EnableFG = $false
-}
-if ($args -contains "-Fg" -or $args -contains "-FrameGen") {
-    $EnableFG = $true
-}
-
 Get-Process victory, modmenu -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
-$destDir = "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5-win-x64"
-$zipPath = "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5-win-x64.zip"
-$url = "https://github.com/l06i/l061vi/releases/download/mypc-v0.3.5/OldWolf-mypc-v0.3.5-win-x64.zip"
+Remove-Item Env:VICTORY_IGPU_FG -ErrorAction SilentlyContinue
+Remove-Item Env:VICTORY_IGPU_FG_DEVICE -ErrorAction SilentlyContinue
+Remove-Item Env:VICTORY_IGPU_FG_MIN_FPS -ErrorAction SilentlyContinue
+Remove-Item Env:VICTORY_LASTING_WAIT_MS -ErrorAction SilentlyContinue
+Remove-Item Env:VICTORY_PIPEWAIT_MS -ErrorAction SilentlyContinue
+Remove-Item Env:VICTORY_RENDER_SCALE -ErrorAction SilentlyContinue
 
 $stateDir = "$env:LOCALAPPDATA\victory-rx580"
 if (Test-Path $stateDir) {
     Remove-Item $stateDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 New-Item -ItemType Directory -Force $stateDir | Out-Null
+
+$destDir = "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5-win-x64"
+$zipPath = "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5-win-x64.zip"
+$url = "https://github.com/l06i/l061vi/releases/download/mypc-v0.3.5/OldWolf-mypc-v0.3.5-win-x64.zip"
 
 $foundExe = $null
 foreach ($p in @(
@@ -26,7 +24,9 @@ foreach ($p in @(
     "$PSScriptRoot\..\target\release\victory.exe",
     "$PSScriptRoot\..\victory.exe",
     ".\target\release\victory.exe",
-    ".\victory.exe"
+    ".\victory.exe",
+    "$env:USERPROFILE\Downloads\OldWolf-rx580-simo\victory.exe",
+    "C:\Games\OldWolf\victory.exe"
 )) {
     if (Test-Path $p) { $foundExe = (Resolve-Path $p).Path; break }
 }
@@ -37,28 +37,34 @@ if (-not $foundExe) {
         Write-Host "Downloading Old Wolf v0.3.5..." -ForegroundColor Cyan
         Invoke-WebRequest -Uri $url -OutFile $zipPath -UseBasicParsing
     }
-    if (-not (Test-Path $destDir) -or (-not (Test-Path "$destDir\target\release\victory.exe") -and -not (Test-Path "$destDir\victory.exe"))) {
+    if (-not (Test-Path $destDir)) {
         Write-Host "Extracting Old Wolf v0.3.5..." -ForegroundColor Cyan
         Expand-Archive -Path $zipPath -DestinationPath $destDir -Force
     }
-    foreach ($cand in @("$destDir\target\release\victory.exe", "$destDir\victory.exe")) {
+    foreach ($cand in @(
+        "$destDir\target\release\victory.exe",
+        "$destDir\victory.exe"
+    )) {
         if (Test-Path $cand) { $foundExe = (Resolve-Path $cand).Path; break }
     }
 }
 
 if (-not $foundExe) {
-    Write-Host "ERROR: victory.exe could not be found or downloaded." -ForegroundColor Red
+    Write-Host "ERROR: victory.exe not found." -ForegroundColor Red
     return
 }
 
 $exeDir = Split-Path $foundExe -Parent
+$root = if (Test-Path "$PSScriptRoot\run_mypc.ps1") { (Resolve-Path "$PSScriptRoot\..").Path }
+        elseif (Test-Path "$exeDir\..\..\rx580") { (Resolve-Path "$exeDir\..\..").Path }
+        else { $destDir }
 
-Get-ChildItem -Path $destDir -Filter "*.exe" -Recurse -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
-Get-ChildItem -Path $destDir -Filter "*.dll" -Recurse -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
+Get-ChildItem -Path $root -Filter "*.exe" -Recurse -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
+Get-ChildItem -Path $root -Filter "*.dll" -Recurse -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
 
 $targetD3D12 = "$exeDir\D3D12"
 if (-not (Test-Path "$targetD3D12\D3D12Core.dll") -and -not (Test-Path "$exeDir\D3D12Core.dll")) {
-    $d3d12 = Get-ChildItem -Path "$env:USERPROFILE\Downloads", "C:\Games" -Filter "D3D12Core.dll" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $d3d12 = Get-ChildItem -Path "$env:USERPROFILE\Downloads", "C:\Games", $root -Filter "D3D12Core.dll" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($d3d12) {
         New-Item -ItemType Directory -Force $targetD3D12 | Out-Null
         Copy-Item (Split-Path $d3d12.FullName -Parent)\* $targetD3D12 -Recurse -Force
@@ -82,7 +88,7 @@ foreach ($c in @(
     }
 }
 
-$skipDir = "$destDir\rx580\skip"
+$skipDir = "$root\rx580\skip"
 if (Test-Path $skipDir) {
     foreach ($bad in @('bvhskin', 'sptrace', 'sprays', 'spfilter', 'spinject', 'rt', 'probes', 'probegather', 'hzb', 'hzbcpu', 'dof', 'refl', 'ao', 'water')) {
         $f = "$skipDir\skip_$bad.txt"
@@ -98,12 +104,17 @@ $safeSkips = @(
     '%0'
 )
 if (Test-Path $skipDir) {
-    foreach ($k in @('killfx', 'cableshadow')) {
+    foreach ($k in 'killfx', 'cableshadow') {
         $f = "$skipDir\skip_$k.txt"
         if (Test-Path $f) { $safeSkips += Get-Content $f }
     }
 }
 Set-Content -Path $skipFile -Value $safeSkips -Force
+
+$modMenuPath = "$stateDir\modmenu.json"
+if (Test-Path $modMenuPath) {
+    Remove-Item $modMenuPath -Force -ErrorAction SilentlyContinue
+}
 
 foreach ($sDir in @(
     "$env:LOCALAPPDATA\victory\data\7952987A\storage",
@@ -114,10 +125,6 @@ foreach ($sDir in @(
         Remove-Item $cfg -Force -ErrorAction SilentlyContinue
     }
 }
-
-Remove-Item Env:VICTORY_LASTING_WAIT_MS -ErrorAction SilentlyContinue
-Remove-Item Env:VICTORY_PIPEWAIT_MS -ErrorAction SilentlyContinue
-Remove-Item Env:VICTORY_RENDER_SCALE -ErrorAction SilentlyContinue
 
 $env:VICTORY_OUTPUT = "1280x720"
 $env:VICTORY_UPSCALER = "6"
@@ -149,8 +156,19 @@ $env:VICTORY_UI_PLANE_FALLBACK = "1"
 $env:VICTORY_AUDIO = "off"
 $env:VICTORY_SKIP_FILE = $skipFile
 
-$runScript = "$destDir\mypc\run_mypc.ps1"
-$profileJson = "$destDir\mypc\profiles\rx570-4gb.json"
+$menuExe = "$root\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe"
+if (Test-Path $menuExe) {
+    Unblock-File -Path $menuExe -ErrorAction SilentlyContinue
+    Start-Process $menuExe
+}
+
+$runScript = if (Test-Path "$root\mypc\run_mypc.ps1") { "$root\mypc\run_mypc.ps1" }
+             elseif (Test-Path "$PSScriptRoot\run_mypc.ps1") { "$PSScriptRoot\run_mypc.ps1" }
+             else { ".\mypc\run_mypc.ps1" }
+
+$profileJson = if (Test-Path "$root\mypc\profiles\rx570-4gb.json") { "$root\mypc\profiles\rx570-4gb.json" }
+               elseif (Test-Path "$PSScriptRoot\profiles\rx570-4gb.json") { "$PSScriptRoot\profiles\rx570-4gb.json" }
+               else { ".\mypc\profiles\rx570-4gb.json" }
 
 if (Test-Path $runScript) {
     $c = Get-Content $runScript -Raw
@@ -162,39 +180,15 @@ if (Test-Path $runScript) {
     Set-Content -Path $runScript -Value $c -Force
 }
 
-$menuExe = "$destDir\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe"
-if (Test-Path $menuExe) {
-    Unblock-File -Path $menuExe -ErrorAction SilentlyContinue
-    Start-Process $menuExe
-}
-
-Set-Location $destDir
+Set-Location $root
 Write-Host "Launching Old Wolf v0.3.5..." -ForegroundColor Green
 Write-Host "Binary: $foundExe" -ForegroundColor Green
 Write-Host "Game:   $gameDir" -ForegroundColor Green
-if ($EnableFG) {
-    Write-Host "Frame Gen: Enabled (2x on same GPU)" -ForegroundColor Cyan
-} else {
-    Write-Host "Frame Gen: Disabled" -ForegroundColor Yellow
-}
-
-$runParams = @(
-    '-GameDir', $gameDir,
-    '-Profile', $profileJson,
-    '-Exe', $foundExe,
-    '-NoWatchdog',
-    '-ResetSkips'
-)
-if ($EnableFG) {
-    $runParams += @('-Fg', '2', '-FgDevice', 'same')
-} else {
-    $runParams += @('-Fg', '0')
-}
 
 if (Test-Path $runScript) {
-    & $runScript @runParams
+    & $runScript -GameDir $gameDir -Profile $profileJson -Exe $foundExe -NoWatchdog
 } else {
     $gameExe = if (Test-Path "$gameDir\game_scarlett_master.exe") { "$gameDir\game_scarlett_master.exe" } else { $gameDir }
-    Set-Location $destDir
+    Set-Location $exeDir
     & $foundExe run --execute --console series-s $gameExe
 }
