@@ -6,6 +6,7 @@ Remove-Item Env:VICTORY_IGPU_FG_MIN_FPS -ErrorAction SilentlyContinue
 Remove-Item Env:VICTORY_LASTING_WAIT_MS -ErrorAction SilentlyContinue
 Remove-Item Env:VICTORY_PIPEWAIT_MS -ErrorAction SilentlyContinue
 Remove-Item Env:VICTORY_RENDER_SCALE -ErrorAction SilentlyContinue
+Remove-Item Env:VICTORY_AUDIO -ErrorAction SilentlyContinue
 
 $stateDir = "$env:LOCALAPPDATA\victory-rx580"
 if (Test-Path $stateDir) {
@@ -90,7 +91,7 @@ foreach ($c in @(
 
 $skipDir = "$root\rx580\skip"
 if (Test-Path $skipDir) {
-    foreach ($bad in @('bvhskin', 'sptrace', 'sprays', 'spfilter', 'spinject', 'rt', 'probes', 'probegather', 'hzb', 'hzbcpu', 'dof', 'refl', 'ao', 'water')) {
+    foreach ($bad in @('bvhskin', 'sptrace', 'sprays', 'spfilter', 'spinject')) {
         $f = "$skipDir\skip_$bad.txt"
         if (Test-Path $f) {
             Set-Content -Path $f -Value @() -Force
@@ -100,7 +101,13 @@ if (Test-Path $skipDir) {
 
 $skipFile = "$stateDir\skip.txt"
 $safeSkips = @(
-    '@texmax=1024',
+    '@audio=1',
+    '@pipewait=50',
+    '@nonlasting_wait=50',
+    '@shade=0',
+    '@veh_cut=3.0',
+    '@small_cull=3.5',
+    '@lod_scale=0.1',
     '%0'
 )
 if (Test-Path $skipDir) {
@@ -153,7 +160,6 @@ $env:VICTORY_TRIM_BACKOFF = "1"
 $env:VICTORY_FLOOR_GLOSS_FIX = "1"
 $env:VICTORY_AMBIENT_SAFE = "1"
 $env:VICTORY_UI_PLANE_FALLBACK = "1"
-$env:VICTORY_AUDIO = "off"
 $env:VICTORY_SKIP_FILE = $skipFile
 
 $menuExe = "$root\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe"
@@ -185,8 +191,18 @@ Write-Host "Launching Old Wolf v0.3.5..." -ForegroundColor Green
 Write-Host "Binary: $foundExe" -ForegroundColor Green
 Write-Host "Game:   $gameDir" -ForegroundColor Green
 
+$runParams = @(
+    '-GameDir', $gameDir,
+    '-Profile', $profileJson,
+    '-Exe', $foundExe,
+    '-SkipPreset', 'balanced',
+    '-TexMax', '512',
+    '-Sound',
+    '-NoWatchdog'
+)
+
 if (Test-Path $runScript) {
-    & $runScript -GameDir $gameDir -Profile $profileJson -Exe $foundExe -NoWatchdog
+    & $runScript @runParams
 } else {
     $gameExe = if (Test-Path "$gameDir\game_scarlett_master.exe") { "$gameDir\game_scarlett_master.exe" } else { $gameDir }
     Set-Location $exeDir
