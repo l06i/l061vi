@@ -377,8 +377,8 @@ if ($SkipPreset) {
         'conservative' { $null }  # the stock first-run set already is the conservative one
         'balanced' {
             # Ray-tracing infrastructure the card cannot show anyway (NOTES: "shows nothing on a
-            # card without it"), thinned to every 2nd frame instead of cut.
-            @{ rt = '%2'; probes = '%2'; probegather = '%2'; hzb = '%2'; hzbcpu = '%2' }
+            # card without it"), cut entirely (%0) along with far shadows and risky crash effects.
+            @{ rt = '%0'; farshadow = '%0'; killfx = '%0'; bloodcut = '%0'; blooddecal = '%0'; ptfxhit = '%0'; probes = '%2'; probegather = '%2'; hzb = '%2'; hzbcpu = '%2' }
         }
         'aggressive' {
             # RT infrastructure fully off; the visible-effect groups every 4th frame.

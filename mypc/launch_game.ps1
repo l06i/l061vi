@@ -1,11 +1,10 @@
 Get-Process victory, modmenu -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
-Remove-Item Env:VICTORY_IGPU_FG -ErrorAction SilentlyContinue
-Remove-Item Env:VICTORY_IGPU_FG_DEVICE -ErrorAction SilentlyContinue
-Remove-Item Env:VICTORY_IGPU_FG_MIN_FPS -ErrorAction SilentlyContinue
-Remove-Item Env:VICTORY_LASTING_WAIT_MS -ErrorAction SilentlyContinue
-Remove-Item Env:VICTORY_PIPEWAIT_MS -ErrorAction SilentlyContinue
-Remove-Item Env:VICTORY_AUDIO -ErrorAction SilentlyContinue
+Get-ChildItem Env:VICTORY_* | ForEach-Object {
+    if ($_.Name -match 'FG|LASTING|PIPEWAIT|AUDIO') {
+        Remove-Item "Env:$($_.Name)" -ErrorAction SilentlyContinue
+    }
+}
 
 $stateDir = "$env:LOCALAPPDATA\victory-rx580"
 if (Test-Path $stateDir) {
@@ -111,7 +110,7 @@ $safeSkips = @(
     '%0'
 )
 if (Test-Path $skipDir) {
-    foreach ($k in 'killfx', 'cableshadow') {
+    foreach ($k in 'killfx', 'cableshadow', 'rt', 'farshadow', 'bloodcut', 'blooddecal', 'ptfxhit') {
         $f = "$skipDir\skip_$k.txt"
         if (Test-Path $f) { $safeSkips += Get-Content $f }
     }
@@ -140,11 +139,14 @@ $menuObj = [PSCustomObject]@{
     Skip = [PSCustomObject]@{
         fog = $false
         cableshadow = $true
-        fogvol = $false
-        cloudbake = $false
-        farshadow = $false
-        rt = $false
+        fogvol = $true
+        cloudbake = $true
+        farshadow = $true
+        rt = $true
         killfx = $true
+        bloodcut = $true
+        blooddecal = $true
+        ptfxhit = $true
         sptrace = $false
         sprays = $false
         spfilter = $false
@@ -175,14 +177,18 @@ foreach ($sDir in @(
 $env:VICTORY_OUTPUT = "1280x720"
 $env:VICTORY_RENDER_SCALE = "0.5"
 $env:VICTORY_UPSCALER = "6"
+$env:VICTORY_TITLE_AFFINITY = "0"
+$env:VICTORY_CPU_PROFILE = "0"
+$env:VICTORY_MAP_THREADS = "1"
+$env:VICTORY_THIN_THREADS = "4"
+$env:VICTORY_LAND_THREADS = "2"
+$env:VICTORY_DSTORAGE_WORKERS = "2"
+$env:VICTORY_DSTORAGE_FILE_READS = "2"
+$env:VICTORY_DSTORAGE_STAGING_MB = "256"
 $env:VICTORY_TEXTURE_POOL = "1"
 $env:VICTORY_TEXTURE_OVERFLOW_L0 = "1"
 $env:VICTORY_RESIDENCY = "1"
 $env:VICTORY_L0_MAX_MB = "2048"
-$env:VICTORY_DSTORAGE_STAGING_MB = "256"
-$env:VICTORY_DSTORAGE_FILE_READS = "8"
-$env:VICTORY_DSTORAGE_WORKERS = "8"
-$env:VICTORY_MAP_THREADS = "8"
 $env:VICTORY_TEXTURE_DROP_MIPS = "1"
 $env:VICTORY_VRAM_4GB_GUARD = "1"
 $env:VICTORY_TABLES_FAST = "1"
@@ -217,16 +223,38 @@ $profileJson = if (Test-Path "$root\mypc\profiles\rx570-4gb.json") { "$root\mypc
                else { ".\mypc\profiles\rx570-4gb.json" }
 
 if (Test-Path $profileJson) {
-    $pj = Get-Content $profileJson -Raw | ConvertFrom-Json
-    $pProps = @{}
-    foreach ($prop in $pj.PSObject.Properties) {
-        if ($prop.Name -notmatch '^IGPU_FG') {
-            $pProps[$prop.Name] = $prop.Value
-        }
+    $pObj = [PSCustomObject]@{
+        notes = "RX 570 4 GB + Xeon E5-2680 v4 (14c/28t) + 12 GB RAM. Ultimate performance profile for Old Wolf v0.3.5 with low CPU overhead."
+        OUTPUT = "1280x720"
+        RENDER_SCALE = "0.5"
+        UPSCALER = "6"
+        TITLE_AFFINITY = "0"
+        CPU_PROFILE = "0"
+        MAP_THREADS = "1"
+        THIN_THREADS = "4"
+        LAND_THREADS = "2"
+        DSTORAGE_WORKERS = "2"
+        DSTORAGE_FILE_READS = "2"
+        DSTORAGE_STAGING_MB = "256"
+        VRAM_4GB_GUARD = "1"
+        TABLES_FAST = "1"
+        PLACED_BUF_FAST = "1"
+        CLAMP_FITS = "1"
+        HALF_SHADOW = "1"
+        VRS_TIER1 = "1"
+        AMBIENT_FAST = "1"
+        COMING_AT_SUBMIT = "1"
+        STREAM_LOW = "1"
+        TEX_HASH_ONCE = "1"
+        TEX_TURN_SPREAD = "1"
+        SWEEP_CURSOR_FIX = "1"
+        TRIM_BACKOFF = "1"
+        FLOOR_GLOSS_FIX = "1"
+        AMBIENT_SAFE = "1"
+        UI_PLANE_FALLBACK = "1"
+        TEXTURE_DROP_MIPS = "1"
     }
-    $pProps['RENDER_SCALE'] = '0.5'
-    $pProps['UPSCALER'] = '6'
-    [PSCustomObject]$pProps | ConvertTo-Json -Depth 5 | Set-Content -Path $profileJson -Force
+    $pObj | ConvertTo-Json -Depth 5 | Set-Content -Path $profileJson -Force
 }
 
 if (Test-Path $runScript) {
@@ -248,7 +276,7 @@ Write-Host "Binary: $foundExe" -ForegroundColor Green
 Write-Host "Game:   $gameDir" -ForegroundColor Green
 
 if (Test-Path $runScript) {
-    & $runScript -GameDir $gameDir -Profile $profileJson -Exe $foundExe -SkipPreset balanced -RenderScale 0.5 -NoWatchdog -Sound
+    & $runScript -GameDir $gameDir -Profile $profileJson -Exe $foundExe -SkipPreset balanced -RenderScale 0.5 -UnlockTitleThreads -NoCpuProfile -NoWatchdog -Sound
 } else {
     $gameExe = if (Test-Path "$gameDir\game_scarlett_master.exe") { "$gameDir\game_scarlett_master.exe" } else { $gameDir }
     Set-Location $exeDir
