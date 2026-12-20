@@ -246,6 +246,10 @@ if ($Fg -ge 2) {
     } elseif (-not $env:VICTORY_IGPU_FG_DEVICE) {
         $env:VICTORY_IGPU_FG_DEVICE = 'same'
     }
+} else {
+    Remove-Item Env:VICTORY_IGPU_FG -ErrorAction SilentlyContinue
+    Remove-Item Env:VICTORY_IGPU_FG_DEVICE -ErrorAction SilentlyContinue
+    Remove-Item Env:VICTORY_IGPU_FG_MIN_FPS -ErrorAction SilentlyContinue
 }
 if ($FidelityFxDir) { $env:VICTORY_FIDELITYFX_DIR = $FidelityFxDir }
 if ($UnlockTitleThreads) { $env:VICTORY_TITLE_AFFINITY = '0' }
@@ -417,7 +421,16 @@ if ($Npcs -eq 'off') {
     }
 }
 $preamble = @()
-$appliedTexMax = if ($TexMax -gt 0) { $TexMax } elseif ($tier -eq 'low' -and -not $KeepQuality) { 1024 } else { 0 }
+if ($Sound) {
+    $preamble += '@audio=1'
+}
+$preamble += '@pipewait=50'
+$preamble += '@nonlasting_wait=50'
+$preamble += '@shade=0'
+$preamble += '@veh_cut=3.0'
+$preamble += '@small_cull=3.5'
+$preamble += '@lod_scale=0.1'
+$appliedTexMax = if ($TexMax -gt 0) { $TexMax } elseif ($tier -eq 'low' -and -not $KeepQuality) { 512 } else { 0 }
 if ($appliedTexMax -gt 0) {
     $preamble += "@texmax=$appliedTexMax"
     Say ("  texture cap: @texmax={0} (fast world streaming & driving)" -f $appliedTexMax)
@@ -428,7 +441,7 @@ if ($env:VICTORY_IGPU_FG -ge 2) {
 }
 $bvhSkinBad = '^(023439f44041b689|1a77e876755eff12|207bf7d2f14a87e6|2cb480030989538a|3cf39f4495b908d0|409e2cddc90b6d0d|4518151afe8c6c09|60b09004fef7f2f1|64fe9fa3cb71d57f|6b39336022e5e663|71ab19b0a4669299|75bd00da58a1615c|77edaab306206e9a|81dc252c4d183e30|822e62ded676ef45|827b309e779552d7|82a2ad6d07417d36|878933b499cfa14d|8f9eb68d0c6dd5cf|904e7a51e3fab26c|90a0692af4320129|952fd529dd779b27|96d1ef386a0ddcfb|9db486cee396e315|9ffcaff533995118|a567b9ef845fb680|aff8936db59182b7|b5a672a450b321e2|b8e420aac4197681|c7213dc64c67638b|c7aef9c89f12051f|c968414adaaeb93d|ca2c77616107b128|cb90a66c7fe122aa|cd34b8dd52ee5c0c|ced45910ad577dcb|d28b4922384831fe|d3022ba8427bc72c|dd24ff46af3ae6ee|e06a21f3cea46973|f16876929fa64f9f)$'
 if (Test-Path $skipFile) {
-    $cleaned = @(Get-Content $skipFile | Where-Object { $_.Trim() -notmatch $bvhSkinBad -and $_ -notmatch '^@(small_cull|lod_scale|veh_cut)=' })
+    $cleaned = @(Get-Content $skipFile | Where-Object { $_.Trim() -notmatch $bvhSkinBad })
     Set-Content $skipFile $cleaned
 }
 if ($preamble.Count -gt 0) {

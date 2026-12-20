@@ -5,7 +5,6 @@ Remove-Item Env:VICTORY_IGPU_FG_DEVICE -ErrorAction SilentlyContinue
 Remove-Item Env:VICTORY_IGPU_FG_MIN_FPS -ErrorAction SilentlyContinue
 Remove-Item Env:VICTORY_LASTING_WAIT_MS -ErrorAction SilentlyContinue
 Remove-Item Env:VICTORY_PIPEWAIT_MS -ErrorAction SilentlyContinue
-Remove-Item Env:VICTORY_RENDER_SCALE -ErrorAction SilentlyContinue
 Remove-Item Env:VICTORY_AUDIO -ErrorAction SilentlyContinue
 
 $stateDir = "$env:LOCALAPPDATA\victory-rx580"
@@ -120,9 +119,48 @@ if (Test-Path $skipDir) {
 Set-Content -Path $skipFile -Value $safeSkips -Force
 
 $modMenuPath = "$stateDir\modmenu.json"
-if (Test-Path $modMenuPath) {
-    Remove-Item $modMenuPath -Force -ErrorAction SilentlyContinue
+$menuObj = [PSCustomObject]@{
+    Val = [PSCustomObject]@{
+        w_vehicles = 0
+        w_objects = 0
+        w_skyline = 0
+        w_lights = 0
+        w_groupb = 0
+        w_groupd = 0
+        w_groupe = 0
+        veh = 5
+        small = 5
+        lod = 1
+        texmax = 1
+        shade = 0
+        treeq = 0
+        impq = 0
+        audio = 1
+    }
+    Skip = [PSCustomObject]@{
+        fog = $false
+        cableshadow = $true
+        fogvol = $false
+        cloudbake = $false
+        farshadow = $false
+        rt = $false
+        killfx = $true
+        sptrace = $false
+        sprays = $false
+        spfilter = $false
+        spinject = $false
+        probegather = $false
+        probes = $false
+        refl = $false
+        dof = $false
+        water = $false
+        shadow = $false
+        ao = $false
+    }
+    Rate = [PSCustomObject]@{}
+    Done = @('bvhskin_removed_033', 'risky_off_032')
 }
+$menuObj | ConvertTo-Json -Depth 5 | Set-Content -Path $modMenuPath -Force
 
 foreach ($sDir in @(
     "$env:LOCALAPPDATA\victory\data\7952987A\storage",
@@ -135,6 +173,7 @@ foreach ($sDir in @(
 }
 
 $env:VICTORY_OUTPUT = "1280x720"
+$env:VICTORY_RENDER_SCALE = "0.5"
 $env:VICTORY_UPSCALER = "6"
 $env:VICTORY_TEXTURE_POOL = "1"
 $env:VICTORY_TEXTURE_OVERFLOW_L0 = "1"
@@ -177,6 +216,19 @@ $profileJson = if (Test-Path "$root\mypc\profiles\rx570-4gb.json") { "$root\mypc
                elseif (Test-Path "$PSScriptRoot\profiles\rx570-4gb.json") { "$PSScriptRoot\profiles\rx570-4gb.json" }
                else { ".\mypc\profiles\rx570-4gb.json" }
 
+if (Test-Path $profileJson) {
+    $pj = Get-Content $profileJson -Raw | ConvertFrom-Json
+    $pProps = @{}
+    foreach ($prop in $pj.PSObject.Properties) {
+        if ($prop.Name -notmatch '^IGPU_FG') {
+            $pProps[$prop.Name] = $prop.Value
+        }
+    }
+    $pProps['RENDER_SCALE'] = '0.5'
+    $pProps['UPSCALER'] = '6'
+    [PSCustomObject]$pProps | ConvertTo-Json -Depth 5 | Set-Content -Path $profileJson -Force
+}
+
 if (Test-Path $runScript) {
     $c = Get-Content $runScript -Raw
     $c = $c -replace "'bvhskin',?\s*", ""
@@ -185,6 +237,8 @@ if (Test-Path $runScript) {
     $c = $c -replace "'spfilter',?\s*", ""
     $c = $c -replace "'spinject',?\s*", ""
     $c = $c -replace "\{\s*1024\s*\}", "{ 512 }"
+    $c = $c -replace "-and \$_ -notmatch '\^@\(small_cull\|lod_scale\|veh_cut\)='", ""
+    $c = $c -replace '\$preamble = @\(\)', '$preamble = @("@audio=1", "@pipewait=50", "@nonlasting_wait=50", "@shade=0", "@veh_cut=3.0", "@small_cull=3.5", "@lod_scale=0.1")'
     Set-Content -Path $runScript -Value $c -Force
 }
 
@@ -194,7 +248,7 @@ Write-Host "Binary: $foundExe" -ForegroundColor Green
 Write-Host "Game:   $gameDir" -ForegroundColor Green
 
 if (Test-Path $runScript) {
-    & $runScript -GameDir $gameDir -Profile $profileJson -Exe $foundExe -SkipPreset balanced -NoWatchdog -Sound
+    & $runScript -GameDir $gameDir -Profile $profileJson -Exe $foundExe -SkipPreset balanced -RenderScale 0.5 -NoWatchdog -Sound
 } else {
     $gameExe = if (Test-Path "$gameDir\game_scarlett_master.exe") { "$gameDir\game_scarlett_master.exe" } else { $gameDir }
     Set-Location $exeDir

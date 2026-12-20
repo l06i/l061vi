@@ -2,6 +2,8 @@
   "notes": "RX 570 4 GB + Xeon E5-2680 v4 (14c/28t) + 12 GB RAM. Ultimate performance profile for Old Wolf v0.3.5 with fast world streaming.",
   "_readme": "Keys are VICTORY knob names WITHOUT the prefix. OUTPUT defaults to 1280x720 (720p).",
   "OUTPUT": "1280x720",
+  "RENDER_SCALE": "0.5",
+  "UPSCALER": "6",
   "VRAM_4GB_GUARD": "1",
   "TABLES_FAST": "1",
   "PLACED_BUF_FAST": "1",
@@ -22,8 +24,5 @@
   "DSTORAGE_FILE_READS": "8",
   "DSTORAGE_WORKERS": "8",
   "MAP_THREADS": "8",
-  "TEXTURE_DROP_MIPS": "1",
-  "IGPU_FG": "2",
-  "IGPU_FG_DEVICE": "same",
-  "IGPU_FG_MIN_FPS": "0"
+  "TEXTURE_DROP_MIPS": "1"
 }
