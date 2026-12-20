@@ -120,17 +120,10 @@ Set-Content -Path $skipFile -Value $safeSkips -Force
 $modMenuPath = "$stateDir\modmenu.json"
 $menuObj = [PSCustomObject]@{
     Val = [PSCustomObject]@{
-        w_vehicles = 0
-        w_objects = 0
-        w_skyline = 0
-        w_lights = 0
-        w_groupb = 0
-        w_groupd = 0
-        w_groupe = 0
-        veh = 5
-        small = 5
-        lod = 1
-        texmax = 1
+        veh = 4
+        small = 4
+        lod = 2
+        texmax = 2
         shade = 0
         treeq = 0
         impq = 0
@@ -207,11 +200,38 @@ $env:VICTORY_FLOOR_GLOSS_FIX = "1"
 $env:VICTORY_AMBIENT_SAFE = "1"
 $env:VICTORY_UI_PLANE_FALLBACK = "1"
 $env:VICTORY_SKIP_FILE = $skipFile
+$env:VICTORY_SCRIPTHOOK = "1"
 
-$menuExe = "$root\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe"
-if (Test-Path $menuExe) {
-    Unblock-File -Path $menuExe -ErrorAction SilentlyContinue
-    Start-Process $menuExe
+foreach ($shCand in @(
+    "$root\scripthook",
+    "$exeDir\..\scripthook",
+    "$exeDir\scripthook",
+    "$destDir\scripthook",
+    "$gameDir\scripthook",
+    "$gameDir\..\scripthook"
+)) {
+    if (Test-Path "$shCand\shvi\shvi_core.dll") {
+        $env:VICTORY_SCRIPTHOOK_DIR = (Resolve-Path $shCand).Path
+        break
+    }
+}
+
+$menuCand = $null
+foreach ($mPath in @(
+    "$root\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe",
+    "$destDir\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe",
+    "$exeDir\..\..\rx580\modmenu\bin\Release\net8.0-windows\modmenu.exe",
+    "$exeDir\modmenu.exe",
+    "$root\modmenu.exe"
+)) {
+    if (Test-Path $mPath) {
+        $menuCand = (Resolve-Path $mPath).Path
+        break
+    }
+}
+if ($menuCand -and -not (Get-Process modmenu -ErrorAction SilentlyContinue)) {
+    Unblock-File -Path $menuCand -ErrorAction SilentlyContinue
+    Start-Process $menuCand
 }
 
 $runScript = if (Test-Path "$root\mypc\run_mypc.ps1") { "$root\mypc\run_mypc.ps1" }
@@ -236,6 +256,7 @@ if (Test-Path $profileJson) {
         DSTORAGE_WORKERS = "2"
         DSTORAGE_FILE_READS = "2"
         DSTORAGE_STAGING_MB = "256"
+        SCRIPTHOOK = "1"
         VRAM_4GB_GUARD = "1"
         TABLES_FAST = "1"
         PLACED_BUF_FAST = "1"
