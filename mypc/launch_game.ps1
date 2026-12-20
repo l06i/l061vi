@@ -1,3 +1,17 @@
+param(
+    [switch]$Fg,
+    [switch]$NoFg,
+    [int]$FgMultiplier = 2,
+    [ValidateSet('same', 'igpu')][string]$FgDevice = 'same'
+)
+
+$EnableFG = $true
+if ($NoFg.IsPresent) {
+    $EnableFG = $false
+} elseif ($PSBoundParameters.ContainsKey('Fg')) {
+    $EnableFG = $Fg.ToBool()
+}
+
 Get-Process victory, modmenu -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
 $destDir = "$env:USERPROFILE\Downloads\OldWolf-mypc-v0.3.5-win-x64"
@@ -62,6 +76,12 @@ $safeSkips = @(
     '@texmax=1024',
     '%0'
 )
+if ($EnableFG) {
+    $safeSkips = @(
+        "@fg=$FgMultiplier",
+        "@fg_min_fps=0"
+    ) + $safeSkips
+}
 if (Test-Path $skipDir) {
     foreach ($k in @('killfx', 'cableshadow')) {
         $f = "$skipDir\skip_$k.txt"
@@ -100,8 +120,16 @@ if (-not $gameExe) {
 Remove-Item Env:VICTORY_LASTING_WAIT_MS -ErrorAction SilentlyContinue
 Remove-Item Env:VICTORY_PIPEWAIT_MS -ErrorAction SilentlyContinue
 Remove-Item Env:VICTORY_RENDER_SCALE -ErrorAction SilentlyContinue
-Remove-Item Env:VICTORY_IGPU_FG -ErrorAction SilentlyContinue
-Remove-Item Env:VICTORY_IGPU_FG_DEVICE -ErrorAction SilentlyContinue
+
+if ($EnableFG) {
+    $env:VICTORY_IGPU_FG = "$FgMultiplier"
+    $env:VICTORY_IGPU_FG_DEVICE = $FgDevice
+    $env:VICTORY_IGPU_FG_MIN_FPS = "0"
+} else {
+    Remove-Item Env:VICTORY_IGPU_FG -ErrorAction SilentlyContinue
+    Remove-Item Env:VICTORY_IGPU_FG_DEVICE -ErrorAction SilentlyContinue
+    Remove-Item Env:VICTORY_IGPU_FG_MIN_FPS -ErrorAction SilentlyContinue
+}
 
 $env:VICTORY_OUTPUT = "1280x720"
 $env:VICTORY_UPSCALER = "6"
@@ -180,7 +208,7 @@ $patch = @(
     '0x5ad0a66=c5f857c090909090:c5fa1086bc000000',
     '0x5ad09fd=c5f857c090909090:c5fa1086c4010000',
     '0xcc1a8c=31c990:8b4868',
-    '0x2243775=31c99090909090:837e68030f9dc1'
+    '0x2243775=31c990909090:837e68030f9dc1'
 )
 $env:VICTORY_PATCH = $patch -join ','
 
@@ -194,5 +222,10 @@ Set-Location $exeDir
 Write-Host "Launching Old Wolf v0.3.5..." -ForegroundColor Green
 Write-Host "Executable: $foundExe" -ForegroundColor Green
 Write-Host "Target:     $gameExe" -ForegroundColor Green
+if ($EnableFG) {
+    Write-Host "Frame Gen:  Enabled (${FgMultiplier}x on $FgDevice GPU)" -ForegroundColor Cyan
+} else {
+    Write-Host "Frame Gen:  Disabled" -ForegroundColor Yellow
+}
 
 & $foundExe run --execute --console series-s $gameExe
